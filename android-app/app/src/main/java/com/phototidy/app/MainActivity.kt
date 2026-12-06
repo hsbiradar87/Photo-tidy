@@ -2,6 +2,8 @@ package com.phototidy.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -28,9 +30,25 @@ class MainActivity : ComponentActivity() {
         vm.refreshAccess()
     }
 
+    /** System file picker for the Google Takeout .zip files (works for files on the phone and in Google Drive). */
+    private val pickTakeout = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNullOrEmpty()) return@registerForActivityResult
+        uris.forEach { u ->
+            // Keep access after the app restarts, so background scans can read them.
+            runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        vm.setTakeoutFiles(uris)
+    }
+
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Lets the background scan show its progress and "done" notifications (Android 13+).
+        if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             val request by vm.request.collectAsStateWithLifecycle()
             LaunchedEffect(request) {
@@ -41,7 +59,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
             BackHandler(enabled = vm.state.collectAsStateWithLifecycle().value.stack.size > 1) { vm.back() }
-            PhotoTidyApp(vm, onAskPermission = ::askPermission)
+            PhotoTidyApp(
+                vm,
+                onAskPermission = ::askPermission,
+                onPickTakeout = { pickTakeout.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+            )
         }
     }
 

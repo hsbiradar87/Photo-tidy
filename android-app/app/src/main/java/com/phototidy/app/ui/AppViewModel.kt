@@ -3,17 +3,24 @@ package com.phototidy.app.ui
 import android.Manifest
 import android.app.Application
 import android.app.PendingIntent
+import android.content.Context
+import android.provider.OpenableColumns
+import com.phototidy.app.ScanService
+import com.phototidy.app.data.Library
+import com.phototidy.app.data.LibraryResult
+import com.phototidy.app.data.ScanEngine
+import com.phototidy.app.data.ScanProgress
+import com.phototidy.app.data.TakeoutImporter
+import com.phototidy.app.data.TakeoutPlan
+import com.phototidy.app.data.TakeoutState
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.phototidy.app.data.DuplicateFinder
 import com.phototidy.app.data.DuplicateGroup
-import com.phototidy.app.data.HashCache
 import com.phototidy.app.data.MediaActions
-import com.phototidy.app.data.MediaScanner
 import com.phototidy.app.data.Photo
 import com.phototidy.app.data.PhotoSource
 import com.phototidy.app.data.Strictness
@@ -23,7 +30,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 sealed interface Screen {
     data object Home : Screen
@@ -37,18 +43,25 @@ enum class Access { NONE, PARTIAL, FULL }
 
 data class UiState(
     val access: Access = Access.NONE,
-    val scanning: Boolean = false,
-    val phase: String = "",
-    val done: Int = 0,
-    val total: Int = 0,
-    val scanned: Boolean = false,
-    val photos: List<Photo> = emptyList(),
-    val groups: List<DuplicateGroup> = emptyList(),
+    val library: Library = Library.GOOGLE_PHOTOS,
+    val progress: ScanProgress = ScanProgress(),
+    val results: Map<Library, LibraryResult> = emptyMap(),
     val strictness: Strictness = Strictness.NORMAL,
+    val takeoutFiles: List<Pair<Uri, String>> = emptyList(),
+    val takeoutRead: Int = 0,
+    val takeoutLeft: Int = -1,
+    val cloudDeleted: Set<String> = emptySet(),
     val message: String? = null,
     val stack: List<Screen> = listOf(Screen.Home),
 ) {
     val screen: Screen get() = stack.last()
+    val isCloud: Boolean get() = library == Library.GOOGLE_PHOTOS
+    val scanning: Boolean get() = progress.running
+    val scanningThis: Boolean get() = progress.running && progress.library == library
+    val result: LibraryResult? get() = results[library]
+    val scanned: Boolean get() = result != null
+    val photos: List<Photo> get() = result?.photos.orEmpty()
+    val groups: List<DuplicateGroup> get() = result?.groups.orEmpty()
     val bySource: Map<PhotoSource, List<Photo>> get() = photos.groupBy { it.source }
 }
 
@@ -58,8 +71,8 @@ class SystemRequest(val intent: PendingIntent, val onAllowed: suspend () -> Unit
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val ctx: Application get() = getApplication()
     private val resolver = app.contentResolver
-    private val cache = HashCache(File(app.filesDir, "hashes.bin"))
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
@@ -70,9 +83,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Remaining batches of a big action (Android dialogs are limited in size, so large jobs go in chunks). */
     private var queued: ArrayDeque<SystemRequest> = ArrayDeque()
 
+    init {
+        val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
+        val lib = runCatching { Library.valueOf(prefs.getString("library", Library.GOOGLE_PHOTOS.name)!!) }
+            .getOrDefault(Library.GOOGLE_PHOTOS)
+        _state.update {
+            it.copy(
+                library = lib,
+                takeoutFiles = TakeoutState.files(app).map { u -> u to displayName(u) },
+                cloudDeleted = TakeoutState.deleted(app),
+                takeoutLeft = TakeoutState.left(app),
+            )
+        }
+        viewModelScope.launch { ScanEngine.progress.collect { p -> _state.update { it.copy(progress = p) } } }
+        viewModelScope.launch {
+            ScanEngine.results.collect { r ->
+                _state.update { it.copy(results = r) }
+            }
+        }
+        viewModelScope.launch {
+            ScanEngine.progress.collect { p ->
+                if (!p.running) {
+                    val read = withContext(Dispatchers.IO) { TakeoutImporter(app).readCount() }
+                    _state.update { it.copy(takeoutRead = read, takeoutLeft = TakeoutState.left(app)) }
+                }
+            }
+        }
+        // Show what was read from Google Photos before, without asking again.
+        if (ScanEngine.results.value[Library.GOOGLE_PHOTOS] == null && !ScanEngine.progress.value.running) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (TakeoutImporter(app).readCount() > 0) ScanEngine.regroupTakeout(app, _state.value.strictness)
+            }
+        }
+    }
+
     // ---------- permission ----------
     fun refreshAccess() {
-        val ctx = getApplication<Application>()
         fun granted(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
         val access = when {
             Build.VERSION.SDK_INT >= 33 && granted(Manifest.permission.READ_MEDIA_IMAGES) -> Access.FULL
@@ -92,28 +138,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun clearMessage() = _state.update { it.copy(message = null) }
     fun setStrictness(s: Strictness) = _state.update { it.copy(strictness = s) }
+    fun setLibrary(l: Library) {
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("library", l.name).apply()
+        _state.update { it.copy(library = l, stack = listOf(Screen.Home)) }
+    }
 
-    // ---------- scanning ----------
-    fun scan() {
-        if (_state.value.scanning) return
-        _state.update { it.copy(scanning = true, phase = "Reading photo list", done = 0, total = 0) }
-        viewModelScope.launch {
-            try {
-                val (photos, groups) = withContext(Dispatchers.IO) {
-                    cache.load()
-                    val photos = MediaScanner.loadPhotos(resolver)
-                    val groups = DuplicateFinder(resolver, cache).find(photos, _state.value.strictness) { phase, d, t ->
-                        _state.update { it.copy(phase = phase, done = d, total = t) }
-                    }
-                    photos to groups
-                }
-                _state.update { it.copy(photos = photos, groups = groups, scanned = true) }
-            } catch (e: Exception) {
-                _state.update { it.copy(message = "Scan failed: ${e.message}") }
-            } finally {
-                _state.update { it.copy(scanning = false) }
-            }
+    // ---------- scanning (runs in the background service) ----------
+    fun scan() = startScan(Library.DEVICE, null)
+
+    /** Google Photos: read the next part of the Takeout export, then group everything read so far. */
+    fun scanTakeout(plan: TakeoutPlan) = startScan(Library.GOOGLE_PHOTOS, plan)
+
+    /** Google Photos: group again what was already read (e.g. after changing strictness). */
+    fun regroupTakeout() = startScan(Library.GOOGLE_PHOTOS, null)
+
+    private fun startScan(lib: Library, plan: TakeoutPlan?) {
+        if (_state.value.scanning) {
+            _state.update { it.copy(message = "A scan is already running.") }
+            return
         }
+        ScanService.start(ctx, lib, _state.value.strictness, plan)
+    }
+
+    fun setTakeoutFiles(uris: List<Uri>) {
+        TakeoutState.setFiles(ctx, uris)
+        _state.update { it.copy(takeoutFiles = uris.map { u -> u to displayName(u) }, takeoutLeft = -1) }
+    }
+
+    fun resetTakeout() {
+        if (_state.value.scanning) return
+        viewModelScope.launch(Dispatchers.IO) {
+            TakeoutState.reset(ctx)
+            ScanEngine.regroupTakeout(ctx, _state.value.strictness)
+            _state.update { it.copy(cloudDeleted = emptySet(), takeoutRead = 0, takeoutLeft = -1, message = "Cleared. Start reading again from the newest photos.") }
+        }
+    }
+
+    fun toggleCloudDeleted(p: Photo) {
+        val url = p.webUrl ?: return
+        val s = _state.value.cloudDeleted.let { if (url in it) it - url else it + url }
+        TakeoutState.setDeleted(ctx, s)
+        _state.update { it.copy(cloudDeleted = s) }
+    }
+
+    private fun displayName(u: Uri): String = try {
+        resolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: u.lastPathSegment ?: "file"
+    } catch (e: Exception) {
+        u.lastPathSegment ?: "file"
     }
 
     // ---------- actions ----------
@@ -181,6 +254,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(message = msg) }
         scan()
     }
+
 
     private companion object { const val BATCH = 300 }
 }

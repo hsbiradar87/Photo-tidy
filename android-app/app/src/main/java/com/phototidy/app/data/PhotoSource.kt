@@ -58,7 +58,7 @@ object SourceDetector {
             "screenshot" in p || n.startsWith("screenshot") -> PhotoSource.SCREENSHOT
             p.startsWith("download") || "/download/" in p -> PhotoSource.DOWNLOAD
             "bluetooth" in p || "nearby" in p || "quick share" in p -> PhotoSource.BLUETOOTH
-            p.startsWith("dcim/camera") || owner in cameraPackages || cameraName.matches(n) -> PhotoSource.CAMERA
+            p.startsWith("dcim/camera") || p.startsWith("camera/") || owner in cameraPackages || cameraName.matches(n) -> PhotoSource.CAMERA
             "edited" in p || "collage" in p || "snapseed" in p || "restored" in p -> PhotoSource.EDITED
             else -> PhotoSource.OTHER
         }

@@ -8,24 +8,39 @@ enum class Strictness(val label: String, val maxDistance: Int) {
     STRICT("Strict", 3), NORMAL("Normal", 6), LOOSE("Loose", 10)
 }
 
-class DuplicateFinder(
-    private val resolver: ContentResolver,
-    private val cache: HashCache,
-) {
+/** Where fingerprints come from: computed from phone files, or already worked out during a Takeout import. */
+interface Fingerprints {
+    fun sha(p: Photo): String?
+    fun dhash(p: Photo): Long?
+    fun done() {}
+}
+
+/** Phone photos: computed on demand and remembered in [cache]. */
+class DeviceFingerprints(private val resolver: ContentResolver, private val cache: HashCache) : Fingerprints {
+    override fun sha(p: Photo): String? {
+        val e = cache.get(p)
+        return e.sha ?: Hashing.contentHash(resolver, p)?.also { e.sha = it }
+    }
+    override fun dhash(p: Photo): Long? {
+        val e = cache.get(p)
+        return e.dHash ?: Hashing.perceptualHash(resolver, p)?.also { e.dHash = it }
+    }
+    override fun done() = cache.save()
+}
+
+class DuplicateFinder(private val fp: Fingerprints) {
     fun interface Progress { fun update(phase: String, done: Int, total: Int) }
 
     fun find(all: List<Photo>, strictness: Strictness, progress: Progress): List<DuplicateGroup> {
         // Photos already parked in "To delete" are not compared again.
         val photos = all.filter { it.source != PhotoSource.TO_DELETE }
-        cache.retainOnly(all.map { it.id }.toSet())
 
         // 1) Exact copies: only files that share a byte size can be identical, so hash just those.
         val sameSize = photos.groupBy { it.size }.values.filter { it.size > 1 && it[0].size > 0 }.flatten()
         val sha = HashMap<Long, String>()
         sameSize.forEachIndexed { i, p ->
             if (i % 20 == 0) progress.update("Checking exact copies", i, sameSize.size)
-            val e = cache.get(p)
-            val h = e.sha ?: Hashing.contentHash(resolver, p)?.also { e.sha = it }
+            val h = fp.sha(p)
             if (h != null) sha[p.id] = h
         }
 
@@ -33,11 +48,10 @@ class DuplicateFinder(
         val dhash = HashMap<Long, Long>()
         photos.forEachIndexed { i, p ->
             if (i % 20 == 0) progress.update("Comparing how photos look", i, photos.size)
-            val e = cache.get(p)
-            val h = e.dHash ?: Hashing.perceptualHash(resolver, p)?.also { e.dHash = it }
+            val h = fp.dhash(p)
             if (h != null) dhash[p.id] = h
         }
-        cache.save()
+        fp.done()
 
         // 3) Join matches into groups (union-find).
         val index = photos.withIndex().associate { it.value.id to it.index }

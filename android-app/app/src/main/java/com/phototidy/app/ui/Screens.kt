@@ -35,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -69,6 +70,8 @@ import coil.compose.AsyncImage
 import com.phototidy.app.data.DuplicateGroup
 import com.phototidy.app.data.DuplicateKind
 import com.phototidy.app.data.Photo
+import com.phototidy.app.data.TakeoutPlan
+import com.phototidy.app.data.Library
 import com.phototidy.app.data.PhotoSource
 import com.phototidy.app.data.Strictness
 
@@ -79,7 +82,7 @@ private val Danger = Color(0xFFC62828)
 private data class Confirm(val title: String, val text: String, val button: String, val danger: Boolean, val action: () -> Unit)
 
 @Composable
-fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit) {
+fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
@@ -102,7 +105,9 @@ fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit) {
                         }
                     },
                     actions = {
-                        if (state.scanned && !state.scanning) IconButton(onClick = { vm.scan() }) {
+                        if (state.scanned && !state.scanning && (!state.isCloud || state.takeoutRead > 0)) IconButton(
+                            onClick = { if (state.isCloud) vm.regroupTakeout() else vm.scan() },
+                        ) {
                             Icon(Icons.Filled.Refresh, contentDescription = "Scan again")
                         }
                     },
@@ -111,13 +116,13 @@ fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit) {
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (screen) {
-                    Screen.Home -> HomeScreen(state, vm, onAskPermission)
+                    Screen.Home -> HomeScreen(state, vm, onAskPermission, onPickTakeout)
                     Screen.Duplicates -> DuplicatesScreen(state, vm, ask)
                     is Screen.Group -> GroupScreen(state, screen.groupId, vm, ask)
                     is Screen.Source -> SourceScreen(state, screen.source, vm, ask)
                     is Screen.Viewer -> ViewerScreen(screen.photo)
                 }
-                if (state.scanning && screen != Screen.Home) {
+                if (state.scanningThis && screen != Screen.Home) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
                 }
             }
@@ -150,27 +155,48 @@ private fun titleFor(s: Screen, st: UiState) = when (s) {
 // ---------------------------------------------------------------- Home
 
 @Composable
-private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> Unit) {
+private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (state.access == Access.NONE) {
-            item {
-                InfoCard(
-                    "Photo Tidy needs to see the photos on this phone",
-                    "It reads them only on this phone. Nothing is uploaded anywhere.",
-                ) { Button(onClick = onAskPermission) { Text("Allow access to photos") } }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Library:", fontWeight = FontWeight.SemiBold)
+                Library.entries.forEach { l ->
+                    FilterChip(selected = state.library == l, onClick = { vm.setLibrary(l) }, label = { Text(l.label) })
+                }
             }
-            return@LazyColumn
         }
-        if (state.access == Access.PARTIAL) {
+        if (state.scanning && !state.scanningThis) {
             item {
-                InfoCard(
-                    "You allowed only some photos",
-                    "Only the photos you picked will be checked. To check everything, choose \"Allow all\".",
-                ) { OutlinedButton(onClick = onAskPermission) { Text("Change access") } }
+                Text(
+                    "A scan of ${state.progress.library?.label} is running in the background.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        if (state.isCloud) {
+            item { TakeoutPanel(state, vm, onPickTakeout) }
+        } else {
+            if (state.access == Access.NONE) {
+                item {
+                    InfoCard(
+                        "Photo Tidy needs to see the photos on this phone",
+                        "It reads them only on this phone. Nothing is uploaded anywhere.",
+                    ) { Button(onClick = onAskPermission) { Text("Allow access to photos") } }
+                }
+                return@LazyColumn
+            }
+            if (state.access == Access.PARTIAL) {
+                item {
+                    InfoCard(
+                        "You allowed only some photos",
+                        "Only the photos you picked will be checked. To check everything, choose \"Allow all\".",
+                    ) { OutlinedButton(onClick = onAskPermission) { Text("Change access") } }
+                }
             }
         }
 
@@ -192,18 +218,14 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                         "Strict finds only near-identical copies. Loose also finds burst shots, but may group photos that are only similar.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    if (state.scanning) {
-                        Text("${state.phase}… ${if (state.total > 0) "${state.done} / ${state.total}" else ""}")
-                        if (state.total > 0) LinearProgressIndicator(
-                            progress = { state.done.toFloat() / state.total },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) else LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(
-                            "The first scan takes a few minutes for a big gallery. Later scans are much faster.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                    if (state.scanningThis) {
+                        ScanProgressView(state)
+                    } else if (state.isCloud) {
+                        if (state.takeoutRead > 0) OutlinedButton(
+                            onClick = { vm.regroupTakeout() }, enabled = !state.scanning, modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Find duplicates again with this setting") }
                     } else {
-                        Button(onClick = { vm.scan() }, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { vm.scan() }, enabled = !state.scanning, modifier = Modifier.fillMaxWidth()) {
                             Text(if (state.scanned) "Scan again" else "Scan my photos")
                         }
                     }
@@ -215,7 +237,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
             val extras = state.groups.sumOf { it.photos.size - 1 }
             val bytesFree = state.groups.sumOf { it.reclaimableBytes }
             item {
-                Text("${state.photos.size} photos checked", style = MaterialTheme.typography.titleMedium)
+                Text("${state.photos.size} photos checked in ${state.library.label}", style = MaterialTheme.typography.titleMedium)
             }
             item {
                 Card(
@@ -225,7 +247,12 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                     Column(Modifier.padding(16.dp)) {
                         Text("Duplicates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         if (state.groups.isEmpty()) Text("No duplicates found.")
-                        else {
+                        else if (state.isCloud) {
+                            val done = state.groups.sumOf { g -> g.photos.drop(1).count { it.webUrl in state.cloudDeleted } }
+                            Text("${state.groups.size} sets, $extras extra photos, about ${bytes(bytesFree)} to free")
+                            Text("$done of $extras extras ticked as deleted in Google Photos")
+                            Text("Tap to review →", color = Green)
+                        } else {
                             val exact = state.groups.count { it.kind == DuplicateKind.EXACT }
                             Text("${state.groups.size} sets ($exact exact copies, ${state.groups.size - exact} look-alikes)")
                             Text("$extras extra photos, about ${bytes(bytesFree)} could be freed")
@@ -293,7 +320,13 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
                     "In each set, the photo with the best quality is kept (marked ✓). Open a set to choose a different one.",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.isCloud) {
+                    val done = extras.count { it.webUrl in state.cloudDeleted }
+                    Text(
+                        "Google doesn't let apps delete from Google Photos, so open each extra there and delete it, then tick it here. $done of ${extras.size} done.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
                         ask(Confirm(
                             "Move ${extras.size} extra photos to \"To delete\"?",
@@ -316,13 +349,13 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
             }
         }
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(state.groups, key = { it.id }) { g -> GroupRow(g) { vm.open(Screen.Group(g.id)) } }
+            items(state.groups, key = { it.id }) { g -> GroupRow(g, state.cloudDeleted) { vm.open(Screen.Group(g.id)) } }
         }
     }
 }
 
 @Composable
-private fun GroupRow(g: DuplicateGroup, onClick: () -> Unit) {
+private fun GroupRow(g: DuplicateGroup, deleted: Set<String>, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -339,6 +372,10 @@ private fun GroupRow(g: DuplicateGroup, onClick: () -> Unit) {
                             contentScale = ContentScale.Crop, modifier = Modifier.size(88.dp),
                         )
                         if (p.id == g.photos[0].id) KeepMark(Modifier.align(Alignment.TopEnd))
+                        else if (p.webUrl != null && p.webUrl in deleted) Text(
+                            "Deleted", color = Color.White, style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.align(Alignment.Center).background(Danger).padding(3.dp),
+                        )
                         Text(
                             p.source.label, color = Color.White, style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(2.dp),
@@ -395,7 +432,10 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                     Spacer(Modifier.width(8.dp))
                     Text("Tap ✓ to choose which to keep. Tap a photo to see it full size.", style = MaterialTheme.typography.bodySmall)
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.isCloud) Text(
+                    "For each photo you don't keep: tap \"Open in Google Photos\", delete it there, then tick \"Deleted\".",
+                    style = MaterialTheme.typography.bodySmall,
+                ) else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = others.isNotEmpty(), onClick = {
                         ask(Confirm(
                             "Move ${others.size} photo(s) to \"To delete\"?",
@@ -441,8 +481,21 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                     }
                 }
                 PhotoDetails(p, Modifier.padding(8.dp))
+                if (p.isCloud && !kept) CloudActions(p, p.webUrl in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
             }
         }
+    }
+}
+
+/** "Open in Google Photos" + "Deleted" tick for a photo from the Google Photos library. */
+@Composable
+private fun CloudActions(p: Photo, deleted: Boolean, onToggle: () -> Unit) {
+    val uri = LocalUriHandler.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { p.webUrl?.let { uri.openUri(it) } }) { Text("Open in Google Photos", color = Danger) }
+        Spacer(Modifier.weight(1f))
+        Checkbox(checked = deleted, onCheckedChange = { onToggle() })
+        Text("Deleted", style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -473,7 +526,12 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("${photos.size} photos · ${bytes(photos.sumOf { it.size })}")
-                if (source == PhotoSource.TO_DELETE) {
+                if (state.isCloud) {
+                    Text(
+                        "These photos were backed up from the \"${source.label}\" folder on your phone. Google doesn't let apps put existing photos into albums, so this list is for browsing; tap a photo to open it in Google Photos.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else if (source == PhotoSource.TO_DELETE) {
                     Text(
                         "These are the photos you parked for deleting. Check them, then delete them all at once.",
                         style = MaterialTheme.typography.bodySmall,
@@ -524,6 +582,145 @@ private fun ViewerScreen(p: Photo) {
             model = p.uri, contentDescription = p.name, contentScale = ContentScale.Fit,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         )
-        Card(Modifier.fillMaxWidth()) { PhotoDetails(p, Modifier.padding(12.dp)) }
+        Card(Modifier.fillMaxWidth()) {
+            PhotoDetails(p, Modifier.padding(12.dp))
+            p.webUrl?.let { url ->
+                val uri = LocalUriHandler.current
+                TextButton(onClick = { uri.openUri(url) }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Open in Google Photos") }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Google Photos (Takeout)
+
+@Composable
+private fun ScanProgressView(state: UiState) {
+    val p = state.progress
+    Text("${p.phase}… ${if (p.total > 0) "${p.done} / ${p.total}" else ""}")
+    if (p.total > 0) LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, modifier = Modifier.fillMaxWidth())
+    else LinearProgressIndicator(Modifier.fillMaxWidth())
+    Text(
+        "You can leave the app: the scan keeps going and a notification shows when it's done.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+private enum class PassMode(val label: String) { BATCH("Newest first, in batches"), DATES("Date range"), ALL("Everything") }
+
+@Composable
+private fun TakeoutPanel(state: UiState, vm: AppViewModel, onPickTakeout: () -> Unit) {
+    val uri = LocalUriHandler.current
+    var mode by remember { mutableStateOf(PassMode.BATCH) }
+    var batch by remember { mutableStateOf(2000) }
+    val thisYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
+    var fromYear by remember { mutableStateOf(thisYear) }
+    var fromMonth by remember { mutableStateOf(1) }
+    var toYear by remember { mutableStateOf(thisYear) }
+    var toMonth by remember { mutableStateOf(12) }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Google Photos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Google doesn't let apps scan your Google Photos directly, so the app reads a Google Takeout export. " +
+                    "Nothing is uploaded or changed in Google Photos.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text("1. Export", fontWeight = FontWeight.SemiBold)
+            Text(
+                "In Takeout choose only Google Photos. To export less, press \"All photo albums included\" and tick just the " +
+                    "\"Photos from 2024\"-style folders you want. Pick \"Add to Drive\" or download the .zip files to this phone.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = { uri.openUri("https://takeout.google.com/settings/takeout/custom/photos") }) {
+                Text("Open Google Takeout")
+            }
+            Text("2. Choose the .zip files", fontWeight = FontWeight.SemiBold)
+            if (state.takeoutFiles.isEmpty()) Text("No files chosen yet.", style = MaterialTheme.typography.bodySmall)
+            state.takeoutFiles.forEach { (_, name) -> Text("• $name", style = MaterialTheme.typography.bodySmall) }
+            OutlinedButton(onClick = onPickTakeout, enabled = !state.scanning) {
+                Text(if (state.takeoutFiles.isEmpty()) "Choose Takeout files" else "Change files")
+            }
+
+            Text("3. Read photos", fontWeight = FontWeight.SemiBold)
+            Text(
+                buildString {
+                    append("Read so far: ${state.takeoutRead} photos.")
+                    if (state.takeoutLeft >= 0) append(" Still to read in these files: ${state.takeoutLeft}.")
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PassMode.entries.forEach { m ->
+                    FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.label) })
+                }
+            }
+            when (mode) {
+                PassMode.BATCH -> {
+                    Text(
+                        "Reads the newest photos not read yet. Next time it carries on where it stopped.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(500, 2000, 5000, 10000).forEach { n ->
+                            FilterChip(selected = batch == n, onClick = { batch = n }, label = { Text("%,d".format(n)) })
+                        }
+                    }
+                }
+                PassMode.DATES -> {
+                    Text("Only photos taken in this period (not read before).", style = MaterialTheme.typography.bodySmall)
+                    MonthPicker("From", fromYear, fromMonth, thisYear) { y, m -> fromYear = y; fromMonth = m }
+                    MonthPicker("To", toYear, toMonth, thisYear) { y, m -> toYear = y; toMonth = m }
+                }
+                PassMode.ALL -> Text(
+                    "Reads every photo not read yet. For a big library this can take an hour or more.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text(
+                "Duplicates are always looked for across everything read so far, not just this pass.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (state.scanningThis) {
+                ScanProgressView(state)
+            } else {
+                Button(
+                    enabled = state.takeoutFiles.isNotEmpty() && !state.scanning,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val plan = when (mode) {
+                            PassMode.ALL -> TakeoutPlan.All
+                            PassMode.BATCH -> TakeoutPlan.NextBatch(batch)
+                            PassMode.DATES -> {
+                                val from = java.util.Calendar.getInstance().apply { clear(); set(fromYear, fromMonth - 1, 1) }.timeInMillis
+                                val to = java.util.Calendar.getInstance().apply {
+                                    clear(); set(toYear, toMonth - 1, 1); add(java.util.Calendar.MONTH, 1)
+                                }.timeInMillis - 1
+                                TakeoutPlan.Dates(minOf(from, to), maxOf(from, to))
+                            }
+                        }
+                        vm.scanTakeout(plan)
+                    },
+                ) { Text("Read and find duplicates") }
+            }
+            if (state.takeoutRead > 0 && !state.scanning) {
+                TextButton(onClick = { vm.resetTakeout() }) { Text("Start over (forget what was read)") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthPicker(label: String, year: Int, month: Int, maxYear: Int, onChange: (Int, Int) -> Unit) {
+    val months = remember { java.text.DateFormatSymbols().shortMonths.take(12) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, modifier = Modifier.width(44.dp))
+        TextButton(onClick = { onChange(year, if (month == 1) 12 else month - 1) }) { Text("‹") }
+        Text(months[month - 1], modifier = Modifier.width(40.dp))
+        TextButton(onClick = { onChange(year, if (month == 12) 1 else month + 1) }) { Text("›") }
+        TextButton(onClick = { onChange((year - 1).coerceAtLeast(2000), month) }) { Text("‹") }
+        Text("$year")
+        TextButton(onClick = { onChange((year + 1).coerceAtMost(maxYear), month) }) { Text("›") }
     }
 }

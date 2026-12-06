@@ -16,7 +16,10 @@ data class Photo(
     val mimeType: String,
     val ownerPackage: String?,
     val source: PhotoSource,
+    /** Google Photos link, for photos found in a Takeout export (then [uri] points at a small preview). */
+    val webUrl: String? = null,
 ) {
+    val isCloud: Boolean get() = webUrl != null
     val pixels: Long get() = width.toLong() * height.toLong()
     val folder: String get() = relativePath.trimEnd('/')
 }

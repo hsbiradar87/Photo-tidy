@@ -1,0 +1,128 @@
+package com.phototidy.app.data
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import java.io.File
+
+data class ScanProgress(
+    val running: Boolean = false,
+    val library: Library? = null,
+    val phase: String = "",
+    val done: Int = 0,
+    val total: Int = 0,
+)
+
+data class LibraryResult(val photos: List<Photo>, val groups: List<DuplicateGroup>)
+
+/**
+ * Does the actual scanning. Lives outside any screen so a scan keeps going in the background
+ * (driven by [com.phototidy.app.ScanService]) and the screens just watch [progress] and [results].
+ */
+object ScanEngine {
+    private val _progress = MutableStateFlow(ScanProgress())
+    val progress: StateFlow<ScanProgress> = _progress
+
+    private val _results = MutableStateFlow<Map<Library, LibraryResult>>(emptyMap())
+    val results: StateFlow<Map<Library, LibraryResult>> = _results
+
+    /** One-line outcome of the last run, for the "done" notification and the app. */
+    @Volatile var lastSummary: String = ""
+        private set
+
+    private fun report(lib: Library, phase: String, done: Int, total: Int) =
+        _progress.update { ScanProgress(true, lib, phase, done, total) }
+
+    fun scanDevice(ctx: Context, strictness: Strictness) = run(Library.DEVICE) {
+        val resolver = ctx.contentResolver
+        report(Library.DEVICE, "Reading photo list", 0, 0)
+        val cache = HashCache(File(ctx.filesDir, "hashes.bin")).apply { load() }
+        val photos = MediaScanner.loadPhotos(resolver)
+        cache.retainOnly(photos.map { it.id }.toSet())
+        val groups = DuplicateFinder(DeviceFingerprints(resolver, cache)).find(photos, strictness) { p, d, t ->
+            report(Library.DEVICE, p, d, t)
+        }
+        publish(Library.DEVICE, photos, groups)
+        "Checked ${photos.size} photos on this phone."
+    }
+
+    fun scanTakeout(ctx: Context, zips: List<Uri>, plan: TakeoutPlan, strictness: Strictness) = run(Library.GOOGLE_PHOTOS) {
+        val importer = TakeoutImporter(ctx)
+        val pass = importer.import(zips, plan) { p, d, t -> report(Library.GOOGLE_PHOTOS, p, d, t) }
+        TakeoutState.saveLeft(ctx, pass.leftInFiles)
+        groupTakeout(importer, strictness)
+        "Read ${pass.readNow} new photos (${pass.readTotal} so far" +
+            (if (pass.leftInFiles > 0) ", ${pass.leftInFiles} still to read in these files)." else ", all read).")
+    }
+
+    /** Re-groups what was already read (e.g. after changing strictness or on app start). */
+    fun regroupTakeout(ctx: Context, strictness: Strictness) = run(Library.GOOGLE_PHOTOS) {
+        groupTakeout(TakeoutImporter(ctx), strictness)
+        ""
+    }
+
+    private fun groupTakeout(importer: TakeoutImporter, strictness: Strictness) {
+        report(Library.GOOGLE_PHOTOS, "Loading what was read", 0, 0)
+        val photos = importer.loadSaved()
+        val groups = DuplicateFinder(importer.fingerprints()).find(photos, strictness) { p, d, t ->
+            report(Library.GOOGLE_PHOTOS, p, d, t)
+        }
+        publish(Library.GOOGLE_PHOTOS, photos, groups)
+    }
+
+    private fun publish(lib: Library, photos: List<Photo>, groups: List<DuplicateGroup>) =
+        _results.update { it + (lib to LibraryResult(photos, groups)) }
+
+    private inline fun run(lib: Library, block: () -> String): Boolean {
+        if (_progress.value.running) return false
+        _progress.value = ScanProgress(true, lib, "Starting", 0, 0)
+        try {
+            val msg = block()
+            val r = _results.value[lib]
+            lastSummary = listOf(
+                msg,
+                r?.let { res ->
+                    if (res.groups.isEmpty()) "No duplicates found."
+                    else "${res.groups.size} sets of duplicates, about ${human(res.groups.sumOf { it.reclaimableBytes })} to free."
+                } ?: "",
+            ).filter { it.isNotBlank() }.joinToString(" ")
+            return true
+        } catch (e: Exception) {
+            lastSummary = "Scan stopped: ${e.message ?: e.javaClass.simpleName}"
+            return false
+        } finally {
+            _progress.value = ScanProgress()
+        }
+    }
+
+    private fun human(b: Long): String = when {
+        b >= 1L shl 30 -> "%.1f GB".format(b / (1L shl 30).toDouble())
+        b >= 1L shl 20 -> "%.0f MB".format(b / (1L shl 20).toDouble())
+        else -> "%.0f KB".format(b / 1024.0)
+    }
+}
+
+/** Small saved settings for the Google Photos (Takeout) library. */
+object TakeoutState {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("takeout", Context.MODE_PRIVATE)
+
+    fun files(ctx: Context): List<Uri> =
+        prefs(ctx).getString("files", "")!!.split('\n').filter { it.isNotBlank() }.map(Uri::parse)
+
+    fun setFiles(ctx: Context, uris: List<Uri>) =
+        prefs(ctx).edit().putString("files", uris.joinToString("\n")).apply()
+
+    fun left(ctx: Context): Int = prefs(ctx).getInt("left", -1)
+    fun saveLeft(ctx: Context, n: Int) = prefs(ctx).edit().putInt("left", n).apply()
+
+    /** Google Photos links the person has ticked as deleted. */
+    fun deleted(ctx: Context): Set<String> = prefs(ctx).getStringSet("deleted", emptySet())!!.toSet()
+    fun setDeleted(ctx: Context, s: Set<String>) = prefs(ctx).edit().putStringSet("deleted", s).apply()
+
+    fun reset(ctx: Context) {
+        TakeoutImporter(ctx).reset()
+        prefs(ctx).edit().remove("left").remove("deleted").apply()
+    }
+}
