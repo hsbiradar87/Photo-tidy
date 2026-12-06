@@ -12,8 +12,9 @@ android {
         applicationId = "com.phototidy.app"
         minSdk = 30          // Android 11+: needed for the system "move to trash" and "allow edit" dialogs
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        // Play Store needs a bigger number for every upload; the publish workflow sets VERSION_CODE.
+        versionCode = (System.getenv("VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: ("0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0"))
     }
 
     signingConfigs {
@@ -25,11 +26,23 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // Play Store upload key. Only present on GitHub when the UPLOAD_KEYSTORE_* secrets are set
+        // (see docs/PLAY_STORE.md). Never stored in the repository.
+        val uploadStore = System.getenv("UPLOAD_KEYSTORE_FILE")
+        if (uploadStore != null) {
+            create("release") {
+                storeFile = file(uploadStore)
+                storePassword = System.getenv("UPLOAD_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("UPLOAD_KEY_ALIAS")
+                keyPassword = System.getenv("UPLOAD_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {

@@ -1,0 +1,41 @@
+name: Create Play Store upload key (run once)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  create-key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Generate the key
+        run: |
+          mkdir out
+          PASS=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)
+          keytool -genkeypair -keystore out/upload-key.jks -storetype JKS \
+            -alias upload -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PASS" -keypass "$PASS" \
+            -dname "CN=Photo Tidy, O=Photo Tidy" >/dev/null 2>&1
+          base64 -w0 out/upload-key.jks > out/UPLOAD_KEYSTORE_BASE64.txt
+          echo -n "$PASS" > out/UPLOAD_KEYSTORE_PASSWORD.txt
+          echo -n "$PASS" > out/UPLOAD_KEY_PASSWORD.txt
+          echo -n "upload" > out/UPLOAD_KEY_ALIAS.txt
+          cat > out/READ-ME.txt <<'TXT'
+          Add each .txt file below as a GitHub secret (Settings > Secrets and variables > Actions >
+          New repository secret). The secret NAME is the file name without ".txt"; the VALUE is the
+          file's whole content.
+            UPLOAD_KEYSTORE_BASE64, UPLOAD_KEYSTORE_PASSWORD, UPLOAD_KEY_ALIAS, UPLOAD_KEY_PASSWORD
+          Then keep this whole folder somewhere safe (e.g. Google Drive), and delete it from your Downloads.
+          Google Play also keeps its own signing key, so if this upload key is ever lost it can be reset
+          in Play Console.
+          TXT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: play-upload-key-KEEP-PRIVATE
+          path: out/
+          retention-days: 1

@@ -13,3 +13,7 @@ apps to delete photos. So the phone app works with photos on the device, and the
 checked from a Takeout export, with deleting done in Google Photos itself.
 
 Nothing in either tool deletes anything without you confirming it.
+
+## Automatic builds
+- Every change to `android-app/` builds an installable APK: see **Releases**.
+- Play Store: after a one-time setup, new versions are uploaded automatically. See [docs/PLAY_STORE.md](docs/PLAY_STORE.md).

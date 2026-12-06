@@ -1,0 +1,83 @@
+name: Publish to Play Store
+
+on:
+  # Every change to the app goes to the "Internal testing" track automatically.
+  push:
+    branches: [main]
+    paths: ["android-app/**"]
+  # Or run it by hand (Actions tab > Publish to Play Store > Run workflow) and pick the track.
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "Play Store track"
+        type: choice
+        options: [internal, alpha, beta, production]
+        default: internal
+      status:
+        description: "completed = roll out now; draft = you press 'Release' in Play Console yourself"
+        type: choice
+        options: [completed, draft]
+        default: completed
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.UPLOAD_KEYSTORE_BASE64 != '' }}
+      HAS_PLAY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - name: Check setup
+        working-directory: .
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::Play Store publishing is not set up yet (no upload key secrets). See docs/PLAY_STORE.md. Skipping."
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+
+      - uses: actions/setup-java@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: env.HAS_KEY == 'true'
+
+      - name: Build signed app bundle (.aab)
+        if: env.HAS_KEY == 'true'
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: |
+          echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
+          export UPLOAD_KEYSTORE_FILE="$RUNNER_TEMP/upload-key.jks"
+          # Always-increasing version number: minutes since 2024-01-01.
+          export VERSION_CODE=$(( ($(date +%s) - 1704067200) / 60 ))
+          export VERSION_NAME="0.1.${{ github.run_number }}"
+          echo "Version $VERSION_NAME ($VERSION_CODE)"
+          chmod +x gradlew
+          ./gradlew --no-daemon bundleRelease
+          rm -f "$RUNNER_TEMP/upload-key.jks"
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          name: PhotoTidy-play-bundle
+          path: android-app/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload to Play Store
+        if: env.HAS_KEY == 'true' && env.HAS_PLAY == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.phototidy.app
+          releaseFiles: android-app/app/build/outputs/bundle/release/app-release.aab
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}
