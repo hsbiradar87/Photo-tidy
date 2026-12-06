@@ -14,6 +14,9 @@ checked from a Takeout export, with deleting done in Google Photos itself.
 
 Nothing in either tool deletes anything without you confirming it.
 
+## Website
+https://hsbiradar87.github.io/Photo-tidy/ (privacy policy, terms, support, data deletion). Source in [`site/`](site/), published automatically.
+
 ## Automatic builds
 - Every change to `android-app/` builds an installable APK: see **Releases**.
 - Play Store: after a one-time setup, new versions are uploaded automatically. See [docs/PLAY_STORE.md](docs/PLAY_STORE.md).

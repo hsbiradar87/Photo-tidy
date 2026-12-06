@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -256,6 +257,14 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                         Text("→", color = Green)
                     }
                 }
+            }
+        }
+        item {
+            val uri = LocalUriHandler.current
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center) {
+                TextButton(onClick = { uri.openUri("https://hsbiradar87.github.io/Photo-tidy/privacy.html") }) { Text("Privacy policy") }
+                TextButton(onClick = { uri.openUri("https://hsbiradar87.github.io/Photo-tidy/terms.html") }) { Text("Terms") }
+                TextButton(onClick = { uri.openUri("https://hsbiradar87.github.io/Photo-tidy/support.html") }) { Text("Help") }
             }
         }
     }

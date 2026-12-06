@@ -46,7 +46,9 @@ Done. From now on:
   Google decides case by case; gallery-style apps that manage all photos are allowed.
   [Policy details](https://support.google.com/googleplay/android-developer/answer/14115180)
 - **Data safety**: the app collects and shares no data; photos never leave the phone.
-- **Privacy policy URL**: required because the app accesses photos. Claude can add a simple page for this.
+- **Privacy policy URL**: `https://hsbiradar87.github.io/Photo-tidy/privacy.html` (also linked inside the app).
+- **Other links Play asks for**: website `https://hsbiradar87.github.io/Photo-tidy/`, terms `https://hsbiradar87.github.io/Photo-tidy/terms.html`,
+  support `https://hsbiradar87.github.io/Photo-tidy/support.html`, data deletion `https://hsbiradar87.github.io/Photo-tidy/data-deletion.html`.
 - **New personal developer accounts** must run a closed test with at least 12 testers for 14 days
   before they can publish to production.
   [Google's rule](https://support.google.com/googleplay/android-developer/answer/14151465)
