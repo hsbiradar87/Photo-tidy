@@ -29,7 +29,7 @@ enum class PhotoSource(val label: String, val folderName: String) {
 
 object SourceDetector {
     private val waName = Regex("^img-\\d{8}-wa\\d+.*", RegexOption.IGNORE_CASE)
-    private val cameraName = Regex("^(img|pxl|dsc|dscn|photo|mvimg)[_-]?\\d{8}.*", RegexOption.IGNORE_CASE)
+    private val cameraName = Regex("^(img|vid|pxl|dsc|dscn|photo|mvimg)[_-]?\\d{8}.*", RegexOption.IGNORE_CASE)
     private val cameraPackages = setOf(
         "com.android.camera", "com.android.camera2", "com.google.android.googlecamera",
         "com.sec.android.app.camera", "com.oneplus.camera", "com.oplus.camera",

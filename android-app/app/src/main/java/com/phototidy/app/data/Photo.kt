@@ -18,6 +18,8 @@ data class Photo(
     val source: PhotoSource,
     /** Google Photos link, for photos found in a Takeout export (then [uri] points at a small preview). */
     val webUrl: String? = null,
+    val isVideo: Boolean = false,
+    val durationMs: Long = 0,
 ) {
     val isCloud: Boolean get() = webUrl != null
     val pixels: Long get() = width.toLong() * height.toLong()

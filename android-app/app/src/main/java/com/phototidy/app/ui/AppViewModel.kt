@@ -6,6 +6,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.provider.OpenableColumns
 import com.phototidy.app.ScanService
+import com.phototidy.app.WeeklyScanWorker
+import com.phototidy.app.data.FeatureStore
+import com.phototidy.app.data.Features
 import com.phototidy.app.data.Library
 import com.phototidy.app.data.LibraryResult
 import com.phototidy.app.data.ScanEngine
@@ -37,6 +40,17 @@ sealed interface Screen {
     data class Group(val groupId: Long) : Screen
     data class Source(val source: PhotoSource) : Screen
     data class Viewer(val photo: Photo) : Screen
+    data object Settings : Screen
+    data object Storage : Screen
+    data class Suggestions(val kind: Suggestion) : Screen
+}
+
+/** Groups of photos the app suggests clearing (each can be switched off in Settings). */
+enum class Suggestion(val label: String, val description: String) {
+    BLURRY("Blurry photos", "Shots that look out of focus or shaky."),
+    DARK("Very dark photos", "Shots that came out almost black."),
+    OLD_SCREENSHOTS("Old screenshots", "Screenshots you probably don't need any more."),
+    WHATSAPP("WhatsApp forwards & memes", "Images you received on WhatsApp: forwards, memes, greetings."),
 }
 
 enum class Access { NONE, PARTIAL, FULL }
@@ -46,12 +60,17 @@ data class UiState(
     val library: Library = Library.GOOGLE_PHOTOS,
     val progress: ScanProgress = ScanProgress(),
     val results: Map<Library, LibraryResult> = emptyMap(),
-    val strictness: Strictness = Strictness.NORMAL,
+    val features: Features = Features(),
     val takeoutFiles: List<Pair<Uri, String>> = emptyList(),
     val takeoutRead: Int = 0,
     val takeoutLeft: Int = -1,
     val cloudDeleted: Set<String> = emptySet(),
     val message: String? = null,
+    /** Signed-in Google account (email), kept only on this phone. */
+    val account: String? = null,
+    val accountName: String? = null,
+    val signInSkipped: Boolean = false,
+    val signInError: String? = null,
     val stack: List<Screen> = listOf(Screen.Home),
 ) {
     val screen: Screen get() = stack.last()
@@ -63,6 +82,30 @@ data class UiState(
     val photos: List<Photo> get() = result?.photos.orEmpty()
     val groups: List<DuplicateGroup> get() = result?.groups.orEmpty()
     val bySource: Map<PhotoSource, List<Photo>> get() = photos.groupBy { it.source }
+    val strictness: Strictness get() = features.strictness
+
+    /** Suggested photos to clear, by kind; only kinds switched on in Settings. */
+    val suggestions: Map<Suggestion, List<Photo>> get() {
+        val f = features
+        val r = result ?: return emptyMap()
+        if (!f.suggestions) return emptyMap()
+        val pool = r.photos.filter { !it.isVideo && it.source != PhotoSource.TO_DELETE && (it.webUrl == null || it.webUrl !in cloudDeleted) }
+        val out = LinkedHashMap<Suggestion, List<Photo>>()
+        if (f.blurryDark) {
+            out[Suggestion.BLURRY] = pool.filter { p -> r.quality[p.id]?.let { it.isBlurry && !it.isDark } == true }
+            out[Suggestion.DARK] = pool.filter { p -> r.quality[p.id]?.isDark == true }
+        }
+        if (f.oldScreenshots) {
+            val cutoff = System.currentTimeMillis() - f.screenshotDays * 86_400_000L
+            out[Suggestion.OLD_SCREENSHOTS] = pool.filter { it.source == PhotoSource.SCREENSHOT && it.dateTaken in 1 until cutoff }
+        }
+        if (f.whatsappForwards) {
+            out[Suggestion.WHATSAPP] = pool.filter {
+                it.source == PhotoSource.WHATSAPP && !it.relativePath.contains("sent", ignoreCase = true)
+            }
+        }
+        return out.filterValues { it.isNotEmpty() }
+    }
 }
 
 /** A system dialog Android must show (trash or edit permission). [launched] stops it showing twice after rotation. */
@@ -89,6 +132,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .getOrDefault(Library.GOOGLE_PHOTOS)
         _state.update {
             it.copy(
+                features = FeatureStore.load(app),
+                account = app.getSharedPreferences("account", Context.MODE_PRIVATE).getString("email", null),
+                accountName = app.getSharedPreferences("account", Context.MODE_PRIVATE).getString("name", null),
                 library = lib,
                 takeoutFiles = TakeoutState.files(app).map { u -> u to displayName(u) },
                 cloudDeleted = TakeoutState.deleted(app),
@@ -112,7 +158,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Show what was read from Google Photos before, without asking again.
         if (ScanEngine.results.value[Library.GOOGLE_PHOTOS] == null && !ScanEngine.progress.value.running) {
             viewModelScope.launch(Dispatchers.IO) {
-                if (TakeoutImporter(app).readCount() > 0) ScanEngine.regroupTakeout(app, _state.value.strictness)
+                if (TakeoutImporter(app).readCount() > 0) ScanEngine.regroupTakeout(app)
             }
         }
     }
@@ -129,6 +175,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(access = access) }
     }
 
+    // ---------- sign-in ----------
+    fun signedIn(email: String, name: String?) {
+        ctx.getSharedPreferences("account", Context.MODE_PRIVATE).edit().putString("email", email).putString("name", name).apply()
+        _state.update { it.copy(account = email, accountName = name, signInError = null) }
+    }
+    fun signInFailed(msg: String) = _state.update { it.copy(signInError = msg) }
+    fun skipSignIn() = _state.update { it.copy(signInSkipped = true) }
+    fun signOut() {
+        ctx.getSharedPreferences("account", Context.MODE_PRIVATE).edit().clear().apply()
+        _state.update { it.copy(account = null, accountName = null, signInSkipped = false, stack = listOf(Screen.Home)) }
+    }
+
     // ---------- navigation ----------
     fun open(s: Screen) = _state.update { it.copy(stack = it.stack + s) }
     fun back(): Boolean {
@@ -137,7 +195,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
     fun clearMessage() = _state.update { it.copy(message = null) }
-    fun setStrictness(s: Strictness) = _state.update { it.copy(strictness = s) }
+    fun setStrictness(s: Strictness) = updateFeatures { it.copy(strictness = s) }
+
+    fun updateFeatures(change: (Features) -> Features) {
+        val old = _state.value.features
+        val new = change(old)
+        FeatureStore.save(ctx, new)
+        _state.update { it.copy(features = new) }
+        if (new.weeklyScan != old.weeklyScan) WeeklyScanWorker.schedule(ctx, new.weeklyScan)
+    }
     fun setLibrary(l: Library) {
         ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("library", l.name).apply()
         _state.update { it.copy(library = l, stack = listOf(Screen.Home)) }
@@ -157,7 +223,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(message = "A scan is already running.") }
             return
         }
-        ScanService.start(ctx, lib, _state.value.strictness, plan)
+        ScanService.start(ctx, lib, plan)
     }
 
     fun setTakeoutFiles(uris: List<Uri>) {
@@ -169,7 +235,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.scanning) return
         viewModelScope.launch(Dispatchers.IO) {
             TakeoutState.reset(ctx)
-            ScanEngine.regroupTakeout(ctx, _state.value.strictness)
+            ScanEngine.regroupTakeout(ctx)
             _state.update { it.copy(cloudDeleted = emptySet(), takeoutRead = 0, takeoutLeft = -1, message = "Cleared. Start reading again from the newest photos.") }
         }
     }

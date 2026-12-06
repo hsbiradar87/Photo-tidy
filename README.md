@@ -20,3 +20,4 @@ https://hsbiradar87.github.io/Photo-tidy/ (privacy policy, terms, support, data 
 ## Automatic builds
 - Every change to `android-app/` builds an installable APK: see **Releases**.
 - Play Store: after a one-time setup, new versions are uploaded automatically. See [docs/PLAY_STORE.md](docs/PLAY_STORE.md).
+- Google sign-in setup: [docs/GOOGLE_SIGN_IN.md](docs/GOOGLE_SIGN_IN.md). Store listing text and graphics: [docs/STORE_LISTING.md](docs/STORE_LISTING.md).

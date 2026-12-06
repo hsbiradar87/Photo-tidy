@@ -12,8 +12,11 @@ enum class Strictness(val label: String, val maxDistance: Int) {
 interface Fingerprints {
     fun sha(p: Photo): String?
     fun dhash(p: Photo): Long?
+    fun quality(p: Photo): Quality? = null
     fun done() {}
 }
+
+data class FindResult(val groups: List<DuplicateGroup>, val quality: Map<Long, Quality>)
 
 /** Phone photos: computed on demand and remembered in [cache]. */
 class DeviceFingerprints(private val resolver: ContentResolver, private val cache: HashCache) : Fingerprints {
@@ -23,15 +26,17 @@ class DeviceFingerprints(private val resolver: ContentResolver, private val cach
     }
     override fun dhash(p: Photo): Long? {
         val e = cache.get(p)
-        return e.dHash ?: Hashing.perceptualHash(resolver, p)?.also { e.dHash = it }
+        if (e.dHash == null || e.quality == null) Hashing.analyze(resolver, p)?.let { e.dHash = it.dHash; e.quality = it.quality }
+        return e.dHash
     }
+    override fun quality(p: Photo): Quality? = cache.get(p).quality
     override fun done() = cache.save()
 }
 
 class DuplicateFinder(private val fp: Fingerprints) {
     fun interface Progress { fun update(phase: String, done: Int, total: Int) }
 
-    fun find(all: List<Photo>, strictness: Strictness, progress: Progress): List<DuplicateGroup> {
+    fun find(all: List<Photo>, strictness: Strictness, bestShot: Boolean, progress: Progress): FindResult {
         // Photos already parked in "To delete" are not compared again.
         val photos = all.filter { it.source != PhotoSource.TO_DELETE }
 
@@ -51,6 +56,8 @@ class DuplicateFinder(private val fp: Fingerprints) {
             val h = fp.dhash(p)
             if (h != null) dhash[p.id] = h
         }
+        val quality = HashMap<Long, Quality>()
+        photos.forEach { p -> fp.quality(p)?.let { quality[p.id] = it } }
         fp.done()
 
         // 3) Join matches into groups (union-find).
@@ -77,18 +84,28 @@ class DuplicateFinder(private val fp: Fingerprints) {
         }
 
         // 4) Build groups, best photo first.
-        return photos.indices.groupBy { root(it) }.values
+        val groups = photos.indices.groupBy { root(it) }.values
             .filter { it.size > 1 }
             .map { members ->
-                val ps = members.map { photos[it] }.sortedWith(bestFirst)
-                val allSame = ps.all { sha[it.id] != null && sha[it.id] == sha[ps[0].id] }
+                val raw = members.map { photos[it] }
+                val allSame = raw.all { sha[it.id] != null && sha[it.id] == sha[raw[0].id] }
+                // Burst / look-alike shots: optionally keep the sharpest one rather than the biggest.
+                val order = if (!allSame && bestShot) sharpestFirst(quality) else bestFirst
+                val ps = raw.sortedWith(order)
                 DuplicateGroup(ps[0].id, if (allSame) DuplicateKind.EXACT else DuplicateKind.SIMILAR, ps)
             }
             .sortedByDescending { it.reclaimableBytes }
+        return FindResult(groups, quality)
     }
 
     /** Same orientation and roughly the same width/height ratio (avoids matching a crop with the original). */
     private fun similarShape(a: Photo, b: Photo): Boolean {
+        if (a.isVideo != b.isVideo) return false
+        if (a.isVideo) {
+            val da = a.durationMs
+            val db = b.durationMs
+            if (da > 0 && db > 0 && abs(da - db) > maxOf(1000L, maxOf(da, db) / 50)) return false
+        }
         if (a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) return true
         val ra = a.width.toDouble() / a.height
         val rb = b.width.toDouble() / b.height
@@ -101,5 +118,9 @@ class DuplicateFinder(private val fp: Fingerprints) {
             .thenByDescending { it.size }
             .thenBy { if (it.source == PhotoSource.CAMERA) 0 else 1 }
             .thenBy { it.dateTaken }
+
+        /** Sharpest first (clearly sharper wins), then the usual order. */
+        fun sharpestFirst(q: Map<Long, Quality>): Comparator<Photo> =
+            compareByDescending<Photo> { ((q[it.id]?.sharpness ?: 0f) / 10f).toInt() }.then(bestFirst)
     }
 }

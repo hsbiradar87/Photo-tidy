@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.IBinder
 import com.phototidy.app.data.Library
 import com.phototidy.app.data.ScanEngine
-import com.phototidy.app.data.Strictness
 import com.phototidy.app.data.TakeoutPlan
 import com.phototidy.app.data.TakeoutState
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +32,6 @@ class ScanService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val lib = Library.valueOf(intent?.getStringExtra(EXTRA_LIBRARY) ?: Library.DEVICE.name)
-        val strictness = Strictness.valueOf(intent?.getStringExtra(EXTRA_STRICTNESS) ?: Strictness.NORMAL.name)
         val plan = planFrom(intent)
         createChannels()
         val type = if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
@@ -52,9 +50,9 @@ class ScanService : Service() {
         }
         scope.launch {
             when {
-                lib == Library.DEVICE -> ScanEngine.scanDevice(this@ScanService, strictness)
-                plan == null -> ScanEngine.regroupTakeout(this@ScanService, strictness)
-                else -> ScanEngine.scanTakeout(this@ScanService, TakeoutState.files(this@ScanService), plan, strictness)
+                lib == Library.DEVICE -> ScanEngine.scanDevice(this@ScanService)
+                plan == null -> ScanEngine.regroupTakeout(this@ScanService)
+                else -> ScanEngine.scanTakeout(this@ScanService, TakeoutState.files(this@ScanService), plan)
             }
             progressJob.cancel()
             if (ScanEngine.lastSummary.isNotBlank()) manager().notify(DONE_ID, doneNotification(ScanEngine.lastSummary))
@@ -108,17 +106,15 @@ class ScanService : Service() {
         private const val PROGRESS_ID = 1
         private const val DONE_ID = 2
         private const val EXTRA_LIBRARY = "library"
-        private const val EXTRA_STRICTNESS = "strictness"
         private const val EXTRA_PLAN = "plan"
         private const val EXTRA_FROM = "from"
         private const val EXTRA_TO = "to"
         private const val EXTRA_COUNT = "count"
 
         /** [plan] = null for Google Photos means: just regroup what was already read. */
-        fun start(ctx: Context, library: Library, strictness: Strictness, plan: TakeoutPlan? = null) {
+        fun start(ctx: Context, library: Library, plan: TakeoutPlan? = null) {
             val i = Intent(ctx, ScanService::class.java)
                 .putExtra(EXTRA_LIBRARY, library.name)
-                .putExtra(EXTRA_STRICTNESS, strictness.name)
             when (plan) {
                 null -> {}
                 TakeoutPlan.All -> i.putExtra(EXTRA_PLAN, "all")

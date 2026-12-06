@@ -4,6 +4,7 @@ package com.phototidy.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,11 +32,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -72,6 +76,7 @@ import com.phototidy.app.data.DuplicateKind
 import com.phototidy.app.data.Photo
 import com.phototidy.app.data.TakeoutPlan
 import com.phototidy.app.data.Library
+import com.phototidy.app.data.Features
 import com.phototidy.app.data.PhotoSource
 import com.phototidy.app.data.Strictness
 
@@ -82,7 +87,13 @@ private val Danger = Color(0xFFC62828)
 private data class Confirm(val title: String, val text: String, val button: String, val danger: Boolean, val action: () -> Unit)
 
 @Composable
-fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit) {
+fun PhotoTidyApp(
+    vm: AppViewModel,
+    onAskPermission: () -> Unit,
+    onPickTakeout: () -> Unit,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
@@ -93,6 +104,10 @@ fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: (
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Green)) {
+        if (state.account == null && !state.signInSkipped) {
+            SignInScreen(state, onSignIn) { vm.skipSignIn() }
+            return@MaterialTheme
+        }
         val screen = state.screen
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
@@ -105,6 +120,9 @@ fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: (
                         }
                     },
                     actions = {
+                        if (screen != Screen.Settings) IconButton(onClick = { vm.open(Screen.Settings) }) {
+                            Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                        }
                         if (state.scanned && !state.scanning && (!state.isCloud || state.takeoutRead > 0)) IconButton(
                             onClick = { if (state.isCloud) vm.regroupTakeout() else vm.scan() },
                         ) {
@@ -120,7 +138,10 @@ fun PhotoTidyApp(vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: (
                     Screen.Duplicates -> DuplicatesScreen(state, vm, ask)
                     is Screen.Group -> GroupScreen(state, screen.groupId, vm, ask)
                     is Screen.Source -> SourceScreen(state, screen.source, vm, ask)
-                    is Screen.Viewer -> ViewerScreen(screen.photo)
+                    is Screen.Viewer -> ViewerScreen(screen.photo, state, vm)
+                    Screen.Settings -> SettingsScreen(state, vm, onSignOut)
+                    Screen.Storage -> StorageScreen(state)
+                    is Screen.Suggestions -> SuggestionsScreen(state, screen.kind, vm, ask)
                 }
                 if (state.scanningThis && screen != Screen.Home) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
@@ -150,6 +171,9 @@ private fun titleFor(s: Screen, st: UiState) = when (s) {
     is Screen.Group -> "Compare"
     is Screen.Source -> s.source.label
     is Screen.Viewer -> s.photo.name
+    Screen.Settings -> "Settings"
+    Screen.Storage -> "Storage overview"
+    is Screen.Suggestions -> s.kind.label
 }
 
 // ---------------------------------------------------------------- Home
@@ -261,6 +285,30 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                     }
                 }
             }
+            val sugg = state.suggestions
+            if (sugg.isNotEmpty()) {
+                item { Text("Suggestions to clear", style = MaterialTheme.typography.titleMedium) }
+                items(sugg.entries.toList(), key = { "s_" + it.key.name }) { (kind, list) ->
+                    Card(Modifier.fillMaxWidth().clickable { vm.open(Screen.Suggestions(kind)) }) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Thumb(list.first(), Modifier.size(56.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(kind.label, fontWeight = FontWeight.SemiBold)
+                                Text("${list.size} photos · ${bytes(list.sumOf { it.size })}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("→", color = Green)
+                        }
+                    }
+                }
+            }
+            if (state.features.storageOverview) {
+                item {
+                    OutlinedButton(onClick = { vm.open(Screen.Storage) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Storage overview")
+                    }
+                }
+            }
             item { Text("By source", style = MaterialTheme.typography.titleMedium) }
             val sources = state.bySource.entries.sortedWith(
                 compareBy<Map.Entry<PhotoSource, List<Photo>>> { it.key == PhotoSource.TO_DELETE }.thenByDescending { it.value.size }
@@ -272,10 +320,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                     else CardDefaults.cardColors(),
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AsyncImage(
-                            model = list.first().uri, contentDescription = null,
-                            contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp),
-                        )
+                        Thumb(list.first(), Modifier.size(56.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(src.label, fontWeight = FontWeight.SemiBold)
@@ -367,10 +412,7 @@ private fun GroupRow(g: DuplicateGroup, deleted: Set<String>, onClick: () -> Uni
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(g.photos, key = { it.id }) { p ->
                     Box {
-                        AsyncImage(
-                            model = p.uri, contentDescription = p.name,
-                            contentScale = ContentScale.Crop, modifier = Modifier.size(88.dp),
-                        )
+                        Thumb(p, Modifier.size(88.dp))
                         if (p.id == g.photos[0].id) KeepMark(Modifier.align(Alignment.TopEnd))
                         else if (p.webUrl != null && p.webUrl in deleted) Text(
                             "Deleted", color = Color.White, style = MaterialTheme.typography.labelSmall,
@@ -464,10 +506,10 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                 colors = CardDefaults.cardColors(containerColor = if (kept) Color(0xFFE8F5E9) else Color(0xFFF5F5F5)),
             ) {
                 Box {
-                    AsyncImage(
-                        model = p.uri, contentDescription = p.name, contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(0.8f).background(Color.Black)
+                    Thumb(
+                        p, Modifier.fillMaxWidth().aspectRatio(0.8f).background(Color.Black)
                             .clickable { vm.open(Screen.Viewer(p)) },
+                        ContentScale.Fit,
                     )
                     IconButton(
                         onClick = { keep = if (kept) keep - p.id else keep + p.id },
@@ -565,10 +607,7 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
             }
         }
         items(photos, key = { it.id }) { p ->
-            AsyncImage(
-                model = p.uri, contentDescription = p.name, contentScale = ContentScale.Crop,
-                modifier = Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) },
-            )
+            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
         }
     }
 }
@@ -576,18 +615,16 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
 // ---------------------------------------------------------------- Full-size view
 
 @Composable
-private fun ViewerScreen(p: Photo) {
+private fun ViewerScreen(p: Photo, state: UiState, vm: AppViewModel) {
     Column(Modifier.fillMaxSize().background(Color.Black)) {
-        AsyncImage(
-            model = p.uri, contentDescription = p.name, contentScale = ContentScale.Fit,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
+        Thumb(p, Modifier.weight(1f).fillMaxWidth(), ContentScale.Fit)
         Card(Modifier.fillMaxWidth()) {
             PhotoDetails(p, Modifier.padding(12.dp))
-            p.webUrl?.let { url ->
+            if (p.isVideo && !p.isCloud) {
                 val uri = LocalUriHandler.current
-                TextButton(onClick = { uri.openUri(url) }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Open in Google Photos") }
+                TextButton(onClick = { uri.openUri(p.uri.toString()) }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("▶ Play video") }
             }
+            if (p.isCloud) CloudActions(p, p.webUrl in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
         }
     }
 }
@@ -722,5 +759,223 @@ private fun MonthPicker(label: String, year: Int, month: Int, maxYear: Int, onCh
         TextButton(onClick = { onChange((year - 1).coerceAtLeast(2000), month) }) { Text("‹") }
         Text("$year")
         TextButton(onClick = { onChange((year + 1).coerceAtMost(maxYear), month) }) { Text("›") }
+    }
+}
+
+// ---------------------------------------------------------------- Shared thumbnail (photos and videos)
+
+@Composable
+private fun Thumb(p: Photo, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
+    Box(modifier) {
+        if (p.uri != android.net.Uri.EMPTY) AsyncImage(
+            model = p.uri, contentDescription = p.name, contentScale = scale, modifier = Modifier.fillMaxSize(),
+        ) else Box(Modifier.fillMaxSize().background(Color(0xFF333333)))
+        if (p.isVideo) Text(
+            "▶ " + if (p.durationMs > 0) "%d:%02d".format(p.durationMs / 60000, p.durationMs / 1000 % 60) else "video",
+            color = Color.White, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.align(Alignment.TopStart).background(Color(0x99000000)).padding(2.dp),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- Suggestions
+
+@Composable
+private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel, ask: (Confirm) -> Unit) {
+    val photos = state.suggestions[kind].orEmpty()
+    var selected by remember(kind) { mutableStateOf(setOf<Long>()) }
+    val chosen = photos.filter { it.id in selected }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(110.dp),
+        contentPadding = PaddingValues(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(kind.description, style = MaterialTheme.typography.bodySmall)
+                Text("${photos.size} photos · ${bytes(photos.sumOf { it.size })}. Tap photos to select, ⤢ to view.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { selected = photos.map { it.id }.toSet() }) { Text("Select all") }
+                    TextButton(onClick = { selected = emptySet() }, enabled = selected.isNotEmpty()) { Text("Clear") }
+                }
+                if (state.isCloud) {
+                    Text(
+                        "Open a photo (⤢) to delete it in Google Photos, then tick \"Deleted\".",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = chosen.isNotEmpty(), onClick = {
+                        ask(Confirm(
+                            "Move ${chosen.size} photo(s) to \"To delete\"?",
+                            "They go to Pictures/To delete to delete later. Android will ask you to allow this.",
+                            "Move", false,
+                        ) { vm.moveTo(chosen, PhotoSource.TO_DELETE_PATH); selected = emptySet() })
+                    }) { Text("Move to \"To delete\"") }
+                    Button(
+                        enabled = chosen.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Danger),
+                        onClick = {
+                            ask(Confirm(
+                                "Delete ${chosen.size} photo(s)?",
+                                "This frees about ${bytes(chosen.sumOf { it.size })}. They go to the phone's trash (restorable for about 30 days). Android will ask you to confirm.",
+                                "Delete", true,
+                            ) { vm.trash(chosen); selected = emptySet() })
+                        },
+                    ) { Text("Delete selected") }
+                }
+            }
+        }
+        items(photos, key = { it.id }) { p ->
+            val on = p.id in selected
+            Box(
+                Modifier.aspectRatio(1f)
+                    .border(if (on) 3.dp else 0.dp, if (on) Danger else Color.Transparent)
+                    .clickable { selected = if (on) selected - p.id else selected + p.id },
+            ) {
+                Thumb(p, Modifier.fillMaxSize())
+                if (on) Icon(
+                    Icons.Filled.CheckCircle, contentDescription = "Selected", tint = Danger,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).background(Color.White, MaterialTheme.shapes.extraLarge),
+                )
+                Text(
+                    "⤢", color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000))
+                        .clickable { vm.open(Screen.Viewer(p)) }.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Storage overview
+
+@Composable
+private fun StorageScreen(state: UiState) {
+    val photos = state.photos
+    val total = photos.sumOf { it.size }.coerceAtLeast(1)
+    val dupBytes = state.groups.sumOf { it.reclaimableBytes }
+    val sugg = state.suggestions
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("${state.library.label}: ${photos.size} items · ${bytes(total)}", style = MaterialTheme.typography.titleMedium)
+            val vids = photos.filter { it.isVideo }
+            if (vids.isNotEmpty()) Text("Photos ${bytes(total - vids.sumOf { it.size })} · Videos ${bytes(vids.sumOf { it.size })}")
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))) {
+                Column(Modifier.padding(12.dp).fillMaxWidth()) {
+                    Text("Could be freed", fontWeight = FontWeight.Bold)
+                    Text("Duplicates: ${bytes(dupBytes)}")
+                    sugg.forEach { (k, list) -> Text("${k.label}: ${bytes(list.sumOf { it.size })}") }
+                }
+            }
+        }
+        item { Text("By source", fontWeight = FontWeight.SemiBold) }
+        items(state.bySource.entries.sortedByDescending { e -> e.value.sumOf { it.size } }, key = { "st_" + it.key.name }) { (src, list) ->
+            val b = list.sumOf { it.size }
+            Column {
+                Row {
+                    Text(src.label, Modifier.weight(1f))
+                    Text("${list.size} · ${bytes(b)}", style = MaterialTheme.typography.bodySmall)
+                }
+                LinearProgressIndicator(progress = { b.toFloat() / total }, modifier = Modifier.fillMaxWidth().height(8.dp))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Settings
+
+@Composable
+private fun SettingsScreen(state: UiState, vm: AppViewModel, onSignOut: () -> Unit) {
+    val f = state.features
+    val set: ((Features) -> Features) -> Unit = { vm.updateFeatures(it) }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item {
+            Text("Account", style = MaterialTheme.typography.titleMedium)
+            if (state.account != null) {
+                Text(listOfNotNull(state.accountName, state.account).joinToString(" · "))
+                TextButton(onClick = onSignOut) { Text("Sign out") }
+            } else Text("Not signed in (test build).", style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+        }
+        item { Text("Features", style = MaterialTheme.typography.titleMedium) }
+        item {
+            SettingSwitch("Suggestions to clear", "Show photos you may want to delete, below the duplicates.", f.suggestions) { v -> set { it.copy(suggestions = v) } }
+        }
+        if (f.suggestions) {
+            item { SettingSwitch("  Blurry and dark photos", null, f.blurryDark) { v -> set { it.copy(blurryDark = v) } } }
+            item {
+                SettingSwitch("  Old screenshots", "Older than ${f.screenshotDays} days.", f.oldScreenshots) { v -> set { it.copy(oldScreenshots = v) } }
+            }
+            if (f.oldScreenshots) item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp)) {
+                    listOf(7, 30, 90, 365).forEach { d ->
+                        FilterChip(selected = f.screenshotDays == d, onClick = { set { it.copy(screenshotDays = d) } }, label = { Text("${d}d") })
+                    }
+                }
+            }
+            item { SettingSwitch("  WhatsApp forwards and memes", "Images received on WhatsApp.", f.whatsappForwards) { v -> set { it.copy(whatsappForwards = v) } } }
+        }
+        item { HorizontalDivider() }
+        item {
+            SettingSwitch("Best shot from bursts", "In look-alike sets, suggest keeping the sharpest photo instead of the biggest.", f.bestShot) { v -> set { it.copy(bestShot = v) } }
+        }
+        item {
+            SettingSwitch("Duplicate videos", "Also look for duplicate videos. Scans take longer.", f.videos) { v -> set { it.copy(videos = v) } }
+        }
+        item {
+            SettingSwitch("Storage overview", "Show how much space each source uses.", f.storageOverview) { v -> set { it.copy(storageOverview = v) } }
+        }
+        item {
+            SettingSwitch(
+                "Weekly check", "Once a week, while charging, check this phone and notify you if duplicates take up space. " +
+                    "(Google Photos needs a new Takeout export, so it isn't checked automatically.)",
+                f.weeklyScan,
+            ) { v -> set { it.copy(weeklyScan = v) } }
+        }
+        item { Text("Changes apply to the next scan; use ⟳ to scan again.", style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun SettingSwitch(title: String, text: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            text?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+        Switch(checked = on, onCheckedChange = onChange)
+    }
+}
+
+// ---------------------------------------------------------------- Sign in
+
+@Composable
+private fun SignInScreen(state: UiState, onSignIn: () -> Unit, onSkip: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFFF1F8E9)).padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Photo Tidy", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = Green)
+        Spacer(Modifier.height(8.dp))
+        Text("Find duplicate photos and sort them by source.", style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.height(32.dp))
+        Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) { Text("Sign in with Google") }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Uses the Google account already on this phone. Your name and email stay on this phone; your photos are never uploaded.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        state.signInError?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(it, color = Danger)
+        }
+        if (com.phototidy.app.BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank()) {
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = onSkip) { Text("Continue without signing in (test build)") }
+        }
     }
 }

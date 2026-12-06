@@ -9,7 +9,7 @@ import java.io.File
  * An entry is reused only while the photo's size and modified-time are unchanged.
  */
 class HashCache(private val file: File) {
-    data class Entry(val size: Long, val modified: Long, var dHash: Long?, var sha: String?)
+    data class Entry(val size: Long, val modified: Long, var dHash: Long?, var sha: String?, var quality: Quality? = null)
 
     private val map = HashMap<Long, Entry>()
 
@@ -25,7 +25,8 @@ class HashCache(private val file: File) {
                     val mod = inp.readLong()
                     val d = if (inp.readBoolean()) inp.readLong() else null
                     val s = if (inp.readBoolean()) inp.readUTF() else null
-                    map[id] = Entry(size, mod, d, s)
+                    val q = if (inp.readBoolean()) Quality(inp.readFloat(), inp.readFloat()) else null
+                    map[id] = Entry(size, mod, d, s, q)
                 }
             }
         } catch (e: Exception) {
@@ -42,6 +43,7 @@ class HashCache(private val file: File) {
                 out.writeLong(id); out.writeLong(e.size); out.writeLong(e.modified)
                 out.writeBoolean(e.dHash != null); e.dHash?.let { out.writeLong(it) }
                 out.writeBoolean(e.sha != null); e.sha?.let { out.writeUTF(it) }
+                out.writeBoolean(e.quality != null); e.quality?.let { out.writeFloat(it.brightness); out.writeFloat(it.sharpness) }
             }
         }
         tmp.renameTo(file)
@@ -56,5 +58,5 @@ class HashCache(private val file: File) {
     /** Drop entries for photos that no longer exist. */
     fun retainOnly(ids: Set<Long>) { map.keys.retainAll(ids) }
 
-    private companion object { const val VERSION = 1 }
+    private companion object { const val VERSION = 2 }
 }

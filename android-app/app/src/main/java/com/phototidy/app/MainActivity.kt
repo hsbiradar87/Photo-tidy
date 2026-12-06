@@ -16,6 +16,23 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import androidx.lifecycle.lifecycleScope
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import com.phototidy.app.data.FeatureStore
+import kotlinx.coroutines.launch
 import com.phototidy.app.ui.AppViewModel
 import com.phototidy.app.ui.PhotoTidyApp
 
@@ -45,6 +62,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Thumbnails for videos too.
+        Coil.setImageLoader(ImageLoader.Builder(this).components { add(VideoFrameDecoder.Factory()) }.build())
+        WeeklyScanWorker.schedule(this, FeatureStore.load(this).weeklyScan)
         // Lets the background scan show its progress and "done" notifications (Android 13+).
         if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -62,6 +82,8 @@ class MainActivity : ComponentActivity() {
             PhotoTidyApp(
                 vm,
                 onAskPermission = ::askPermission,
+                onSignIn = ::signIn,
+                onSignOut = ::signOut,
                 onPickTakeout = { pickTakeout.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
             )
         }
@@ -70,6 +92,57 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refreshAccess()
+    }
+
+    /** Sign in with a Google account already on this phone (no password). */
+    private fun signIn() {
+        val clientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+        if (clientId.isBlank()) {
+            vm.signInFailed("Google sign-in isn't set up for this build yet.")
+            return
+        }
+        lifecycleScope.launch {
+            val cm = CredentialManager.create(this@MainActivity)
+            try {
+                val result = try {
+                    cm.getCredential(
+                        this@MainActivity,
+                        GetCredentialRequest.Builder().addCredentialOption(
+                            GetGoogleIdOption.Builder()
+                                .setFilterByAuthorizedAccounts(false)
+                                .setServerClientId(clientId)
+                                .setAutoSelectEnabled(true)
+                                .build(),
+                        ).build(),
+                    )
+                } catch (e: NoCredentialException) {
+                    cm.getCredential(
+                        this@MainActivity,
+                        GetCredentialRequest.Builder().addCredentialOption(GetSignInWithGoogleOption.Builder(clientId).build()).build(),
+                    )
+                }
+                val c = result.credential
+                if (c is CustomCredential && c.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val g = GoogleIdTokenCredential.createFrom(c.data)
+                    vm.signedIn(g.id, g.displayName)
+                } else {
+                    vm.signInFailed("That account type isn't supported. Please choose a Google account.")
+                }
+            } catch (e: GetCredentialCancellationException) {
+                // closed by the person
+            } catch (e: GetCredentialException) {
+                vm.signInFailed("Sign-in didn't work: ${e.message ?: e.type}")
+            } catch (e: GoogleIdTokenParsingException) {
+                vm.signInFailed("Sign-in didn't work: ${e.message}")
+            }
+        }
+    }
+
+    private fun signOut() {
+        vm.signOut()
+        lifecycleScope.launch {
+            runCatching { CredentialManager.create(this@MainActivity).clearCredentialState(ClearCredentialStateRequest()) }
+        }
     }
 
     private fun askPermission() {

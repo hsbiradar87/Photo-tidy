@@ -31,29 +31,35 @@ object Hashing {
      * and records whether each pixel is brighter than its right-hand neighbour. Resized,
      * re-compressed (e.g. WhatsApp) or slightly edited copies give the same or a very close value.
      */
-    fun perceptualHash(resolver: ContentResolver, photo: Photo): Long? {
+    data class Analysis(val dHash: Long, val quality: Quality)
+
+    fun perceptualHash(resolver: ContentResolver, photo: Photo): Long? = analyze(resolver, photo)?.dHash
+
+    /** Look-alike fingerprint plus brightness/sharpness, from one small thumbnail (works for videos too). */
+    fun analyze(resolver: ContentResolver, photo: Photo): Analysis? {
         var thumb: Bitmap? = null
-        var small: Bitmap? = null
         return try {
-            thumb = resolver.loadThumbnail(photo.uri, Size(96, 96), null)
-            small = Bitmap.createScaledBitmap(thumb, 9, 8, true)
-            var hash = 0L
-            var bit = 0
-            for (y in 0 until 8) {
-                for (x in 0 until 8) {
-                    if (luma(small.getPixel(x, y)) > luma(small.getPixel(x + 1, y))) {
-                        hash = hash or (1L shl bit)
-                    }
-                    bit++
-                }
-            }
-            hash
+            thumb = resolver.loadThumbnail(photo.uri, Size(Quality.SIZE, Quality.SIZE), null)
+            Analysis(dHash(thumb), Quality.of(thumb))
         } catch (e: Exception) {
             null
         } finally {
-            if (small !== thumb) small?.recycle()
             thumb?.recycle()
         }
+    }
+
+    fun dHash(src: Bitmap): Long {
+        val small = Bitmap.createScaledBitmap(src, 9, 8, true)
+        var hash = 0L
+        var bit = 0
+        for (y in 0 until 8) {
+            for (x in 0 until 8) {
+                if (luma(small.getPixel(x, y)) > luma(small.getPixel(x + 1, y))) hash = hash or (1L shl bit)
+                bit++
+            }
+        }
+        if (small !== src) small.recycle()
+        return hash
     }
 
     private fun luma(c: Int): Int =

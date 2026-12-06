@@ -40,6 +40,7 @@ class TakeoutImporter(private val context: Context) {
         val key: String, val name: String, val dir: String, val size: Long,
         val sha: String, val dhash: Long?, val width: Int, val height: Int, val thumb: String?,
         val url: String?, val taken: Long, val deviceFolder: String?,
+        val quality: Quality? = null, val isVideo: Boolean = false,
     )
 
     /** Result of a pass. */
@@ -66,7 +67,7 @@ class TakeoutImporter(private val context: Context) {
         indexFile.delete()
     }
 
-    fun import(zips: List<Uri>, plan: TakeoutPlan, progress: Progress): PassResult {
+    fun import(zips: List<Uri>, plan: TakeoutPlan, videos: Boolean, progress: Progress): PassResult {
         val known = loadEntries().associateBy { it.key }.toMutableMap()
         val opened = ArrayList<Pair<ZipFile, AutoCloseable>>()
         try {
@@ -88,7 +89,7 @@ class TakeoutImporter(private val context: Context) {
                     val ext = name.substringAfterLast('.', "").lowercase()
                     if (ext == "json") {
                         zip.getInputStream(e).use { readSidecar(it, name) }?.let { sidecars.getOrPut(dir) { mutableListOf() }.add(it) }
-                    } else if (ext in IMAGE_EXT) {
+                    } else if (ext in IMAGE_EXT || (videos && ext in VIDEO_EXT)) {
                         candidates += Candidate(zip, e, dir, name)
                     }
                 }
@@ -111,7 +112,9 @@ class TakeoutImporter(private val context: Context) {
             // 4) Fingerprint + preview for each chosen photo.
             chosen.forEachIndexed { i, c ->
                 if (i % 5 == 0) progress.update("Reading photos", i, chosen.size)
-                c.zip.getInputStream(c.entry).use { inp -> readImage(inp, c) }?.let { known[it.key] = it }
+                val isVideo = c.name.substringAfterLast('.', "").lowercase() in VIDEO_EXT
+                c.zip.getInputStream(c.entry).use { inp -> if (isVideo) readVideo(inp, c) else readImage(inp, c) }
+                    ?.let { known[it.key] = it }
                 if (i % 500 == 499) save(known.values)
             }
             save(known.values)
@@ -130,6 +133,7 @@ class TakeoutImporter(private val context: Context) {
         return object : Fingerprints {
             override fun sha(p: Photo) = byId[p.id]?.sha
             override fun dhash(p: Photo) = byId[p.id]?.dhash
+            override fun quality(p: Photo) = byId[p.id]?.quality
         }
     }
 
@@ -142,6 +146,8 @@ class TakeoutImporter(private val context: Context) {
                 if (o.has("p")) o.getLong("p") else null, o.getInt("w"), o.getInt("ht"),
                 o.optString("t").ifEmpty { null }, o.optString("u").ifEmpty { null }, o.optLong("ts"),
                 o.optString("f").ifEmpty { null },
+                if (o.has("qb")) Quality(o.getDouble("qb").toFloat(), o.getDouble("qs").toFloat()) else null,
+                o.optBoolean("v"),
             )
         }
     } catch (e: Exception) {
@@ -155,6 +161,8 @@ class TakeoutImporter(private val context: Context) {
                 put("k", e.key); put("n", e.name); put("d", e.dir); put("s", e.size); put("h", e.sha)
                 e.dhash?.let { put("p", it) }; put("w", e.width); put("ht", e.height); put("t", e.thumb ?: "")
                 put("u", e.url ?: ""); put("ts", e.taken); put("f", e.deviceFolder ?: "")
+                e.quality?.let { put("qb", it.brightness.toDouble()); put("qs", it.sharpness.toDouble()) }
+                if (e.isVideo) put("v", true)
             })
         }
         val tmp = File(indexFile.path + ".tmp")
@@ -178,6 +186,7 @@ class TakeoutImporter(private val context: Context) {
             ownerPackage = null,
             source = SourceDetector.detect(e.deviceFolder?.let { "$it/" } ?: "", e.name, null),
             webUrl = e.url,
+            isVideo = e.isVideo,
         )
     }
 
@@ -204,6 +213,7 @@ class TakeoutImporter(private val context: Context) {
         var h = 0
         var dhash: Long? = null
         var thumbPath: String? = null
+        var quality: Quality? = null
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -234,13 +244,28 @@ class TakeoutImporter(private val context: Context) {
                 out.outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, 75, it) }
                 thumbPath = out.path
                 dhash = dHash(thumb)
+                quality = Quality.of(thumb)
                 if (thumb !== bmp) thumb.recycle()
                 bmp.recycle()
             }
         } catch (e: Throwable) {
             // Unreadable image: still compared as an exact copy.
         }
-        return Entry(c.key, c.name, c.dir, bytes.size.toLong(), sha, dhash, w, h, thumbPath, c.url, c.taken, c.folder)
+        return Entry(c.key, c.name, c.dir, bytes.size.toLong(), sha, dhash, w, h, thumbPath, c.url, c.taken, c.folder, quality)
+    }
+
+    /** Videos: exact copies only (fingerprint of the whole file, read in pieces). */
+    private fun readVideo(z: InputStream, c: Candidate): Entry {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(256 * 1024)
+        var size = 0L
+        while (true) {
+            val n = z.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n); size += n
+        }
+        val sha = md.digest().joinToString("") { "%02x".format(it) }
+        return Entry(c.key, c.name, c.dir, size, sha, null, 0, 0, null, c.url, c.taken, c.folder, null, isVideo = true)
     }
 
     private fun dHash(b: Bitmap): Long {
@@ -276,6 +301,7 @@ class TakeoutImporter(private val context: Context) {
 
     companion object {
         private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp")
+        private val VIDEO_EXT = setOf("mp4", "mov", "3gp", "mkv", "m4v", "webm", "avi")
         private val DUP_N = Regex("^(.*)\\((\\d+)\\)(\\.[^.]*)?$")
         private val NUMBERED = Regex("\\(\\d+\\)")
         private val EDITED = listOf("-edited", "-bearbeitet", "-modifié", "-editado", "-modificato", "-bewerkt")

@@ -15,7 +15,7 @@ data class ScanProgress(
     val total: Int = 0,
 )
 
-data class LibraryResult(val photos: List<Photo>, val groups: List<DuplicateGroup>)
+data class LibraryResult(val photos: List<Photo>, val groups: List<DuplicateGroup>, val quality: Map<Long, Quality> = emptyMap())
 
 /**
  * Does the actual scanning. Lives outside any screen so a scan keeps going in the background
@@ -35,45 +35,46 @@ object ScanEngine {
     private fun report(lib: Library, phase: String, done: Int, total: Int) =
         _progress.update { ScanProgress(true, lib, phase, done, total) }
 
-    fun scanDevice(ctx: Context, strictness: Strictness) = run(Library.DEVICE) {
+    fun scanDevice(ctx: Context) = run(Library.DEVICE) {
+        val f = FeatureStore.load(ctx)
         val resolver = ctx.contentResolver
         report(Library.DEVICE, "Reading photo list", 0, 0)
         val cache = HashCache(File(ctx.filesDir, "hashes.bin")).apply { load() }
-        val photos = MediaScanner.loadPhotos(resolver)
+        val photos = MediaScanner.loadPhotos(resolver) + (if (f.videos) MediaScanner.loadVideos(resolver) else emptyList())
         cache.retainOnly(photos.map { it.id }.toSet())
-        val groups = DuplicateFinder(DeviceFingerprints(resolver, cache)).find(photos, strictness) { p, d, t ->
+        val r = DuplicateFinder(DeviceFingerprints(resolver, cache)).find(photos, f.strictness, f.bestShot) { p, d, t ->
             report(Library.DEVICE, p, d, t)
         }
-        publish(Library.DEVICE, photos, groups)
-        "Checked ${photos.size} photos on this phone."
+        publish(Library.DEVICE, LibraryResult(photos, r.groups, r.quality))
+        "Checked ${photos.size} ${if (f.videos) "photos and videos" else "photos"} on this phone."
     }
 
-    fun scanTakeout(ctx: Context, zips: List<Uri>, plan: TakeoutPlan, strictness: Strictness) = run(Library.GOOGLE_PHOTOS) {
+    fun scanTakeout(ctx: Context, zips: List<Uri>, plan: TakeoutPlan) = run(Library.GOOGLE_PHOTOS) {
+        val f = FeatureStore.load(ctx)
         val importer = TakeoutImporter(ctx)
-        val pass = importer.import(zips, plan) { p, d, t -> report(Library.GOOGLE_PHOTOS, p, d, t) }
+        val pass = importer.import(zips, plan, f.videos) { p, d, t -> report(Library.GOOGLE_PHOTOS, p, d, t) }
         TakeoutState.saveLeft(ctx, pass.leftInFiles)
-        groupTakeout(importer, strictness)
+        groupTakeout(importer, f)
         "Read ${pass.readNow} new photos (${pass.readTotal} so far" +
             (if (pass.leftInFiles > 0) ", ${pass.leftInFiles} still to read in these files)." else ", all read).")
     }
 
     /** Re-groups what was already read (e.g. after changing strictness or on app start). */
-    fun regroupTakeout(ctx: Context, strictness: Strictness) = run(Library.GOOGLE_PHOTOS) {
-        groupTakeout(TakeoutImporter(ctx), strictness)
+    fun regroupTakeout(ctx: Context) = run(Library.GOOGLE_PHOTOS) {
+        groupTakeout(TakeoutImporter(ctx), FeatureStore.load(ctx))
         ""
     }
 
-    private fun groupTakeout(importer: TakeoutImporter, strictness: Strictness) {
+    private fun groupTakeout(importer: TakeoutImporter, f: Features) {
         report(Library.GOOGLE_PHOTOS, "Loading what was read", 0, 0)
-        val photos = importer.loadSaved()
-        val groups = DuplicateFinder(importer.fingerprints()).find(photos, strictness) { p, d, t ->
+        val photos = importer.loadSaved().filter { f.videos || !it.isVideo }
+        val r = DuplicateFinder(importer.fingerprints()).find(photos, f.strictness, f.bestShot) { p, d, t ->
             report(Library.GOOGLE_PHOTOS, p, d, t)
         }
-        publish(Library.GOOGLE_PHOTOS, photos, groups)
+        publish(Library.GOOGLE_PHOTOS, LibraryResult(photos, r.groups, r.quality))
     }
 
-    private fun publish(lib: Library, photos: List<Photo>, groups: List<DuplicateGroup>) =
-        _results.update { it + (lib to LibraryResult(photos, groups)) }
+    private fun publish(lib: Library, r: LibraryResult) = _results.update { it + (lib to r) }
 
     private inline fun run(lib: Library, block: () -> String): Boolean {
         if (_progress.value.running) return false

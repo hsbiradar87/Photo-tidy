@@ -57,4 +57,49 @@ object MediaScanner {
         }
         return out
     }
+
+    val videoCollection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+    fun loadVideos(resolver: ContentResolver): List<Photo> {
+        val cols = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.RELATIVE_PATH,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.OWNER_PACKAGE_NAME,
+            MediaStore.Video.Media.DURATION,
+        )
+        val out = ArrayList<Photo>()
+        resolver.query(videoCollection, cols, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val name = c.getString(1) ?: "video_$id"
+                val path = c.getString(2) ?: ""
+                val owner = c.getString(9)
+                val modified = c.getLong(7)
+                out += Photo(
+                    id = id,
+                    uri = ContentUris.withAppendedId(videoCollection, id),
+                    name = name,
+                    relativePath = path,
+                    size = c.getLong(3),
+                    width = c.getInt(4),
+                    height = c.getInt(5),
+                    dateTaken = c.getLong(6).takeIf { it > 0 } ?: (modified * 1000),
+                    dateModified = modified,
+                    mimeType = c.getString(8) ?: "",
+                    ownerPackage = owner,
+                    source = SourceDetector.detect(path, name, owner),
+                    isVideo = true,
+                    durationMs = c.getLong(10),
+                )
+            }
+        }
+        return out
+    }
 }
