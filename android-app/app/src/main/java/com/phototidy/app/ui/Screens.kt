@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -43,6 +44,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -103,7 +108,16 @@ fun PhotoTidyApp(
         state.message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
     }
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Green)) {
+    MaterialTheme(
+        colorScheme = lightColorScheme(
+            primary = Green,
+            secondaryContainer = Color(0xFFC8E6C9),
+            onSecondaryContainer = Color(0xFF1B5E20),
+            surface = Color(0xFFFAFAFA),
+            background = Color(0xFFFAFAFA),
+            surfaceVariant = Color(0xFFEEF2EE),
+        ),
+    ) {
         if (state.account == null && !state.signInSkipped) {
             SignInScreen(state, onSignIn) { vm.skipSignIn() }
             return@MaterialTheme
@@ -186,10 +200,20 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Library:", fontWeight = FontWeight.SemiBold)
-                Library.entries.forEach { l ->
-                    FilterChip(selected = state.library == l, onClick = { vm.setLibrary(l) }, label = { Text(l.label) })
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Library", fontWeight = FontWeight.SemiBold)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    Library.entries.forEachIndexed { i, l ->
+                        SegmentedButton(
+                            selected = state.library == l,
+                            onClick = { vm.setLibrary(l) },
+                            shape = SegmentedButtonDefaults.itemShape(i, Library.entries.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = Green, activeContentColor = Color.White,
+                                inactiveContainerColor = Color.White, inactiveContentColor = Color(0xFF444444),
+                            ),
+                        ) { Text(l.label) }
+                    }
                 }
             }
         }
@@ -230,12 +254,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                     Text("Look-alike matching", fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Strictness.entries.forEach { s ->
-                            FilterChip(
-                                selected = state.strictness == s,
-                                onClick = { vm.setStrictness(s) },
-                                label = { Text(s.label) },
-                                enabled = !state.scanning,
-                            )
+                            Choice(state.strictness == s, { vm.setStrictness(s) }, s.label, enabled = !state.scanning)
                         }
                     }
                     Text(
@@ -690,7 +709,7 @@ private fun TakeoutPanel(state: UiState, vm: AppViewModel, onPickTakeout: () -> 
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PassMode.entries.forEach { m ->
-                    FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.label) })
+                    Choice(mode == m, { mode = m }, m.label)
                 }
             }
             when (mode) {
@@ -701,7 +720,7 @@ private fun TakeoutPanel(state: UiState, vm: AppViewModel, onPickTakeout: () -> 
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(500, 2000, 5000, 10000).forEach { n ->
-                            FilterChip(selected = batch == n, onClick = { batch = n }, label = { Text("%,d".format(n)) })
+                            Choice(batch == n, { batch = n }, "%,d".format(n))
                         }
                     }
                 }
@@ -912,7 +931,7 @@ private fun SettingsScreen(state: UiState, vm: AppViewModel, onSignOut: () -> Un
             if (f.oldScreenshots) item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp)) {
                     listOf(7, 30, 90, 365).forEach { d ->
-                        FilterChip(selected = f.screenshotDays == d, onClick = { set { it.copy(screenshotDays = d) } }, label = { Text("${d}d") })
+                        Choice(f.screenshotDays == d, { set { it.copy(screenshotDays = d) } }, "${d}d")
                     }
                 }
             }
@@ -978,4 +997,29 @@ private fun SignInScreen(state: UiState, onSignIn: () -> Unit, onSkip: () -> Uni
             TextButton(onClick = onSkip) { Text("Continue without signing in (test build)") }
         }
     }
+}
+
+/** Option chip: the chosen one is filled green with a tick, the others are plain. */
+@Composable
+private fun Choice(selected: Boolean, onClick: () -> Unit, text: String, enabled: Boolean = true) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        label = { Text(text, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
+        leadingIcon = if (selected) {
+            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+        } else null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Color.White,
+            labelColor = Color(0xFF555555),
+            selectedContainerColor = Green,
+            selectedLabelColor = Color.White,
+            selectedLeadingIconColor = Color.White,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = enabled, selected = selected,
+            borderColor = Color(0xFFCCCCCC), selectedBorderColor = Green,
+        ),
+    )
 }
