@@ -33,6 +33,13 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.phototidy.app.data.FeatureStore
+import com.phototidy.app.data.PickerClient
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import com.phototidy.app.ui.AppViewModel
 import com.phototidy.app.ui.PhotoTidyApp
@@ -60,6 +67,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** Google's "allow Photo Tidy to see photos you pick" consent screen. */
+    private val photosConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        try {
+            val result = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(r.data)
+            result.accessToken?.let(::openPicker) ?: vm.pickerFailed("Google Photos access wasn't granted.")
+        } catch (e: Exception) {
+            vm.pickerFailed("Google Photos access wasn't granted.")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +112,7 @@ class MainActivity : ComponentActivity() {
             PhotoTidyApp(
                 vm,
                 onAskPermission = ::askPermission,
+                onPickPhotos = ::pickFromGooglePhotos,
                 onSignIn = ::signIn,
                 onSignOut = ::signOut,
                 onPickTakeout = { pickTakeout.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
@@ -147,6 +165,38 @@ class MainActivity : ComponentActivity() {
                 vm.signInFailed("Sign-in didn't work: ${e.message ?: e.type}")
             } catch (e: GoogleIdTokenParsingException) {
                 vm.signInFailed("Sign-in didn't work: ${e.message}")
+            }
+        }
+    }
+
+    /** Ask Google for access to photos the person picks, then open Google's picker. */
+    private fun pickFromGooglePhotos() {
+        vm.pickerStarting(true)
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(PickerClient.SCOPE)))
+            .build()
+        Identity.getAuthorizationClient(this).authorize(request)
+            .addOnSuccessListener { r ->
+                val pi = r.pendingIntent
+                if (r.hasResolution() && pi != null) {
+                    photosConsent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                } else {
+                    r.accessToken?.let(::openPicker) ?: vm.pickerFailed("Google Photos access wasn't granted.")
+                }
+            }
+            .addOnFailureListener { e ->
+                vm.pickerFailed("Couldn't connect to Google Photos: ${e.message}. See docs/GOOGLE_SIGN_IN.md (Picker API).")
+            }
+    }
+
+    private fun openPicker(token: String) {
+        lifecycleScope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { PickerClient(token).createSession() }
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(session.pickerUri.trimEnd('/') + "/autoclose")))
+                vm.pickerOpened(token, session.id)
+            } catch (e: Exception) {
+                vm.pickerFailed("Couldn't open Google Photos: ${e.message}")
             }
         }
     }

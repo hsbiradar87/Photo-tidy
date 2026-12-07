@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- Android 14+ "allow limited access" -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Google Photos picker: talk to Google's Photos Picker API (only Google's servers) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Background scans with a progress notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

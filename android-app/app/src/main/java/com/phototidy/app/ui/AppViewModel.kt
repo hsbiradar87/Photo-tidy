@@ -14,6 +14,7 @@ import com.phototidy.app.data.LibraryResult
 import com.phototidy.app.data.ScanEngine
 import com.phototidy.app.data.ScanProgress
 import com.phototidy.app.data.TakeoutImporter
+import com.phototidy.app.data.PickerImporter
 import com.phototidy.app.data.TakeoutPlan
 import com.phototidy.app.data.TakeoutState
 import android.content.pm.PackageManager
@@ -64,6 +65,8 @@ data class UiState(
     val takeoutFiles: List<Pair<Uri, String>> = emptyList(),
     val takeoutRead: Int = 0,
     val takeoutLeft: Int = -1,
+    val pickedCount: Int = 0,
+    val pickerBusy: Boolean = false,
     val cloudDeleted: Set<String> = emptySet(),
     val message: String? = null,
     /** Signed-in Google account (email), kept only on this phone. */
@@ -89,7 +92,7 @@ data class UiState(
         val f = features
         val r = result ?: return emptyMap()
         if (!f.suggestions) return emptyMap()
-        val pool = r.photos.filter { !it.isVideo && it.source != PhotoSource.TO_DELETE && (it.webUrl == null || it.webUrl !in cloudDeleted) }
+        val pool = r.photos.filter { !it.isVideo && it.source != PhotoSource.TO_DELETE && (it.deleteKey == null || it.deleteKey !in cloudDeleted) }
         val out = LinkedHashMap<Suggestion, List<Photo>>()
         if (f.blurryDark) {
             out[Suggestion.BLURRY] = pool.filter { p -> r.quality[p.id]?.let { it.isBlurry && !it.isDark } == true }
@@ -151,14 +154,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ScanEngine.progress.collect { p ->
                 if (!p.running) {
                     val read = withContext(Dispatchers.IO) { TakeoutImporter(app).readCount() }
-                    _state.update { it.copy(takeoutRead = read, takeoutLeft = TakeoutState.left(app)) }
+                    val picked = withContext(Dispatchers.IO) { PickerImporter(app).count() }
+                    _state.update { it.copy(takeoutRead = read, pickedCount = picked, takeoutLeft = TakeoutState.left(app)) }
                 }
             }
         }
         // Show what was read from Google Photos before, without asking again.
         if (ScanEngine.results.value[Library.GOOGLE_PHOTOS] == null && !ScanEngine.progress.value.running) {
             viewModelScope.launch(Dispatchers.IO) {
-                if (TakeoutImporter(app).readCount() > 0) ScanEngine.regroupTakeout(app)
+                if (TakeoutImporter(app).readCount() + PickerImporter(app).count() > 0) ScanEngine.regroupTakeout(app)
             }
         }
     }
@@ -240,8 +244,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Google Photos picker ----------
+    fun pickerStarting(busy: Boolean) = _state.update { it.copy(pickerBusy = busy) }
+    fun pickerFailed(msg: String) = _state.update { it.copy(pickerBusy = false, message = msg) }
+
+    /** Called once Google's picker is open: reads the picks in the background when the person is done. */
+    fun pickerOpened(token: String, sessionId: String) {
+        _state.update { it.copy(pickerBusy = false) }
+        startScan(Library.GOOGLE_PHOTOS, TakeoutPlan.Picker(token, sessionId))
+    }
+
+    fun forgetPicked() {
+        if (_state.value.scanning) return
+        viewModelScope.launch(Dispatchers.IO) {
+            PickerImporter(ctx).reset()
+            ScanEngine.regroupTakeout(ctx)
+            _state.update { it.copy(pickedCount = 0) }
+        }
+    }
+
     fun toggleCloudDeleted(p: Photo) {
-        val url = p.webUrl ?: return
+        val url = p.deleteKey ?: return
         val s = _state.value.cloudDeleted.let { if (url in it) it - url else it + url }
         TakeoutState.setDeleted(ctx, s)
         _state.update { it.copy(cloudDeleted = s) }

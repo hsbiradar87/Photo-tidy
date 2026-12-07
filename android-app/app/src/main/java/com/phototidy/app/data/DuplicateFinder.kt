@@ -41,7 +41,8 @@ class DuplicateFinder(private val fp: Fingerprints) {
         val photos = all.filter { it.source != PhotoSource.TO_DELETE }
 
         // 1) Exact copies: only files that share a byte size can be identical, so hash just those.
-        val sameSize = photos.groupBy { it.size }.values.filter { it.size > 1 && it[0].size > 0 }.flatten()
+        val sameSize = photos.groupBy { it.size }.values.filter { it.size > 1 && it[0].size > 0 }.flatten() +
+            photos.filter { it.size == 0L && it.isCloud } // Google Photos picks: size unknown, fingerprint is cheap
         val sha = HashMap<Long, String>()
         sameSize.forEachIndexed { i, p ->
             if (i % 20 == 0) progress.update("Checking exact copies", i, sameSize.size)

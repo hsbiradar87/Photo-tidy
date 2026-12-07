@@ -26,6 +26,8 @@ sealed interface TakeoutPlan {
     data class Dates(val fromMs: Long, val toMs: Long) : TakeoutPlan
     /** The newest [count] photos not read yet. Running it again continues where the last pass stopped. */
     data class NextBatch(val count: Int) : TakeoutPlan
+    /** Not Takeout: photos picked in the Google Photos picker (session already created). */
+    data class Picker(val token: String, val sessionId: String) : TakeoutPlan
 }
 
 /**
@@ -107,6 +109,7 @@ class TakeoutImporter(private val context: Context) {
                 TakeoutPlan.All -> unread
                 is TakeoutPlan.Dates -> unread.filter { it.taken * 1000 in plan.fromMs..plan.toMs }
                 is TakeoutPlan.NextBatch -> unread.sortedByDescending { it.taken }.take(plan.count)
+                is TakeoutPlan.Picker -> emptyList()
             }
 
             // 4) Fingerprint + preview for each chosen photo.

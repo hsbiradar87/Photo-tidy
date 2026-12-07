@@ -17,12 +17,12 @@ you clear them safely.
 • Sorted by source: Camera, WhatsApp, Screenshots, Downloads, Telegram, Instagram and more, each in its own album.
 • Suggestions to clear: blurry and dark shots, old screenshots, WhatsApp forwards and memes.
 • Duplicate videos and a storage overview (optional).
-• Google Photos: check your whole cloud library from a Google Takeout export, in batches if you like, and
-  jump straight to each extra copy in Google Photos.
+• Google Photos: pick photos in Google's own picker (up to 2,000 at a time) and find duplicates among them,
+  or check your whole cloud library from a Google Takeout export with a direct link to each extra copy.
 • Safe: nothing is deleted without your confirmation, and deleted photos go to your phone's trash first.
   Or park them in a "To delete" album and clear it later.
 • Runs in the background, with an optional weekly check.
-• Private: works on your phone, no internet permission, no ads, no tracking. Every extra feature can be
+• Private: photos are checked on your phone; the app only talks to Google, with no ads and no tracking. Every extra feature can be
   switched off in Settings.
 
 **Category**: Photography · **Tags**: photo cleaner, duplicate finder, gallery

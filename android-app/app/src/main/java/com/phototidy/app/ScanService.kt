@@ -52,6 +52,7 @@ class ScanService : Service() {
             when {
                 lib == Library.DEVICE -> ScanEngine.scanDevice(this@ScanService)
                 plan == null -> ScanEngine.regroupTakeout(this@ScanService)
+                plan is TakeoutPlan.Picker -> ScanEngine.scanPicker(this@ScanService, plan.token, plan.sessionId)
                 else -> ScanEngine.scanTakeout(this@ScanService, TakeoutState.files(this@ScanService), plan)
             }
             progressJob.cancel()
@@ -110,6 +111,8 @@ class ScanService : Service() {
         private const val EXTRA_FROM = "from"
         private const val EXTRA_TO = "to"
         private const val EXTRA_COUNT = "count"
+        private const val EXTRA_TOKEN = "token"
+        private const val EXTRA_SESSION = "session"
 
         /** [plan] = null for Google Photos means: just regroup what was already read. */
         fun start(ctx: Context, library: Library, plan: TakeoutPlan? = null) {
@@ -120,6 +123,7 @@ class ScanService : Service() {
                 TakeoutPlan.All -> i.putExtra(EXTRA_PLAN, "all")
                 is TakeoutPlan.Dates -> i.putExtra(EXTRA_PLAN, "dates").putExtra(EXTRA_FROM, plan.fromMs).putExtra(EXTRA_TO, plan.toMs)
                 is TakeoutPlan.NextBatch -> i.putExtra(EXTRA_PLAN, "batch").putExtra(EXTRA_COUNT, plan.count)
+                is TakeoutPlan.Picker -> i.putExtra(EXTRA_PLAN, "picker").putExtra(EXTRA_TOKEN, plan.token).putExtra(EXTRA_SESSION, plan.sessionId)
             }
             ctx.startForegroundService(i)
         }
@@ -128,6 +132,7 @@ class ScanService : Service() {
             "all" -> TakeoutPlan.All
             "dates" -> TakeoutPlan.Dates(i.getLongExtra(EXTRA_FROM, 0), i.getLongExtra(EXTRA_TO, Long.MAX_VALUE))
             "batch" -> TakeoutPlan.NextBatch(i.getIntExtra(EXTRA_COUNT, 2000))
+            "picker" -> TakeoutPlan.Picker(i.getStringExtra(EXTRA_TOKEN) ?: "", i.getStringExtra(EXTRA_SESSION) ?: "")
             else -> null
         }
     }

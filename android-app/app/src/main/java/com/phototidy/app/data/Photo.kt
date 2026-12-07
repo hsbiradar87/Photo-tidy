@@ -18,10 +18,14 @@ data class Photo(
     val source: PhotoSource,
     /** Google Photos link, for photos found in a Takeout export (then [uri] points at a small preview). */
     val webUrl: String? = null,
+    /** Set for photos from Google Photos picks, which have no link (they can't be opened directly). */
+    val cloudKey: String? = null,
     val isVideo: Boolean = false,
     val durationMs: Long = 0,
 ) {
-    val isCloud: Boolean get() = webUrl != null
+    val isCloud: Boolean get() = webUrl != null || cloudKey != null
+    /** Key used to remember that this cloud photo was deleted in Google Photos. */
+    val deleteKey: String? get() = webUrl ?: cloudKey
     val pixels: Long get() = width.toLong() * height.toLong()
     val folder: String get() = relativePath.trimEnd('/')
 }

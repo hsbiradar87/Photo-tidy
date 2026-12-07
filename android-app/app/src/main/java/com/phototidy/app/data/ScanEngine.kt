@@ -49,26 +49,46 @@ object ScanEngine {
         "Checked ${photos.size} ${if (f.videos) "photos and videos" else "photos"} on this phone."
     }
 
+    /** Google Photos picker: wait for the person to finish picking, read the picks, then find duplicates. */
+    fun scanPicker(ctx: Context, token: String, sessionId: String) = run(Library.GOOGLE_PHOTOS) {
+        val n = PickerImporter(ctx).waitAndImport(token, sessionId) { p, d, t -> report(Library.GOOGLE_PHOTOS, p, d, t) }
+        groupCloud(ctx, FeatureStore.load(ctx))
+        "Read $n new photos from Google Photos."
+    }
+
     fun scanTakeout(ctx: Context, zips: List<Uri>, plan: TakeoutPlan) = run(Library.GOOGLE_PHOTOS) {
         val f = FeatureStore.load(ctx)
         val importer = TakeoutImporter(ctx)
         val pass = importer.import(zips, plan, f.videos) { p, d, t -> report(Library.GOOGLE_PHOTOS, p, d, t) }
         TakeoutState.saveLeft(ctx, pass.leftInFiles)
-        groupTakeout(importer, f)
+        groupCloud(ctx, f)
         "Read ${pass.readNow} new photos (${pass.readTotal} so far" +
             (if (pass.leftInFiles > 0) ", ${pass.leftInFiles} still to read in these files)." else ", all read).")
     }
 
     /** Re-groups what was already read (e.g. after changing strictness or on app start). */
     fun regroupTakeout(ctx: Context) = run(Library.GOOGLE_PHOTOS) {
-        groupTakeout(TakeoutImporter(ctx), FeatureStore.load(ctx))
+        groupCloud(ctx, FeatureStore.load(ctx))
         ""
     }
 
-    private fun groupTakeout(importer: TakeoutImporter, f: Features) {
+    /** Everything read from Google Photos so far: Takeout passes and picker picks together. */
+    private fun groupCloud(ctx: Context, f: Features) {
         report(Library.GOOGLE_PHOTOS, "Loading what was read", 0, 0)
-        val photos = importer.loadSaved().filter { f.videos || !it.isVideo }
-        val r = DuplicateFinder(importer.fingerprints()).find(photos, f.strictness, f.bestShot) { p, d, t ->
+        val takeout = TakeoutImporter(ctx)
+        val picker = PickerImporter(ctx)
+        val fromTakeout = takeout.loadSaved()
+        val fromPicker = picker.loadSaved()
+        val photos = (fromTakeout + fromPicker).filter { f.videos || !it.isVideo }
+        val pickerIds = fromPicker.map { it.id }.toHashSet()
+        val tf = takeout.fingerprints()
+        val pf = picker.fingerprints()
+        val fp = object : Fingerprints {
+            override fun sha(p: Photo) = if (p.id in pickerIds) pf.sha(p) else tf.sha(p)
+            override fun dhash(p: Photo) = if (p.id in pickerIds) pf.dhash(p) else tf.dhash(p)
+            override fun quality(p: Photo) = if (p.id in pickerIds) pf.quality(p) else tf.quality(p)
+        }
+        val r = DuplicateFinder(fp).find(photos, f.strictness, f.bestShot) { p, d, t ->
             report(Library.GOOGLE_PHOTOS, p, d, t)
         }
         publish(Library.GOOGLE_PHOTOS, LibraryResult(photos, r.groups, r.quality))

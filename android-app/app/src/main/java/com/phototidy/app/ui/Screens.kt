@@ -96,6 +96,7 @@ fun PhotoTidyApp(
     vm: AppViewModel,
     onAskPermission: () -> Unit,
     onPickTakeout: () -> Unit,
+    onPickPhotos: () -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -148,7 +149,7 @@ fun PhotoTidyApp(
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (screen) {
-                    Screen.Home -> HomeScreen(state, vm, onAskPermission, onPickTakeout)
+                    Screen.Home -> HomeScreen(state, vm, onAskPermission, onPickTakeout, onPickPhotos)
                     Screen.Duplicates -> DuplicatesScreen(state, vm, ask)
                     is Screen.Group -> GroupScreen(state, screen.groupId, vm, ask)
                     is Screen.Source -> SourceScreen(state, screen.source, vm, ask)
@@ -193,7 +194,7 @@ private fun titleFor(s: Screen, st: UiState) = when (s) {
 // ---------------------------------------------------------------- Home
 
 @Composable
-private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit) {
+private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit, onPickPhotos: () -> Unit) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -227,6 +228,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
         }
 
         if (state.isCloud) {
+            item { PickerPanel(state, vm, onPickPhotos) }
             item { TakeoutPanel(state, vm, onPickTakeout) }
         } else {
             if (state.access == Access.NONE) {
@@ -291,7 +293,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                         Text("Duplicates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         if (state.groups.isEmpty()) Text("No duplicates found.")
                         else if (state.isCloud) {
-                            val done = state.groups.sumOf { g -> g.photos.drop(1).count { it.webUrl in state.cloudDeleted } }
+                            val done = state.groups.sumOf { g -> g.photos.drop(1).count { it.deleteKey in state.cloudDeleted } }
                             Text("${state.groups.size} sets, $extras extra photos, about ${bytes(bytesFree)} to free")
                             Text("$done of $extras extras ticked as deleted in Google Photos")
                             Text("Tap to review →", color = Green)
@@ -385,7 +387,7 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (state.isCloud) {
-                    val done = extras.count { it.webUrl in state.cloudDeleted }
+                    val done = extras.count { it.deleteKey in state.cloudDeleted }
                     Text(
                         "Google doesn't let apps delete from Google Photos, so open each extra there and delete it, then tick it here. $done of ${extras.size} done.",
                         style = MaterialTheme.typography.bodySmall,
@@ -433,7 +435,7 @@ private fun GroupRow(g: DuplicateGroup, deleted: Set<String>, onClick: () -> Uni
                     Box {
                         Thumb(p, Modifier.size(88.dp))
                         if (p.id == g.photos[0].id) KeepMark(Modifier.align(Alignment.TopEnd))
-                        else if (p.webUrl != null && p.webUrl in deleted) Text(
+                        else if (p.deleteKey != null && p.deleteKey in deleted) Text(
                             "Deleted", color = Color.White, style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.align(Alignment.Center).background(Danger).padding(3.dp),
                         )
@@ -542,7 +544,7 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                     }
                 }
                 PhotoDetails(p, Modifier.padding(8.dp))
-                if (p.isCloud && !kept) CloudActions(p, p.webUrl in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
+                if (p.isCloud && !kept) CloudActions(p, p.deleteKey in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
             }
         }
     }
@@ -553,7 +555,14 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
 private fun CloudActions(p: Photo, deleted: Boolean, onToggle: () -> Unit) {
     val uri = LocalUriHandler.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { p.webUrl?.let { uri.openUri(it) } }) { Text("Open in Google Photos", color = Danger) }
+        if (p.webUrl != null) {
+            TextButton(onClick = { uri.openUri(p.webUrl) }) { Text("Open in Google Photos", color = Danger) }
+        } else {
+            Text(
+                "Find it in Google Photos (${date(p.dateTaken)})",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(2f).padding(start = 8.dp),
+            )
+        }
         Spacer(Modifier.weight(1f))
         Checkbox(checked = deleted, onCheckedChange = { onToggle() })
         Text("Deleted", style = MaterialTheme.typography.bodySmall)
@@ -643,7 +652,7 @@ private fun ViewerScreen(p: Photo, state: UiState, vm: AppViewModel) {
                 val uri = LocalUriHandler.current
                 TextButton(onClick = { uri.openUri(p.uri.toString()) }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("▶ Play video") }
             }
-            if (p.isCloud) CloudActions(p, p.webUrl in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
+            if (p.isCloud) CloudActions(p, p.deleteKey in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
         }
     }
 }
@@ -675,14 +684,20 @@ private fun TakeoutPanel(state: UiState, vm: AppViewModel, onPickTakeout: () -> 
     var toYear by remember { mutableStateOf(thisYear) }
     var toMonth by remember { mutableStateOf(12) }
 
+    var open by remember { mutableStateOf(state.takeoutRead > 0 || state.takeoutFiles.isNotEmpty()) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Google Photos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(
-                "Google doesn't let apps scan your Google Photos directly, so the app reads a Google Takeout export. " +
-                    "Nothing is uploaded or changed in Google Photos.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Whole library (Google Takeout)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "For checking everything at once, with a direct link to each extra copy.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(if (open) "▲" else "▼", color = Green)
+            }
+            if (!open) return@Column
             Text("1. Export", fontWeight = FontWeight.SemiBold)
             Text(
                 "In Takeout choose only Google Photos. To export less, press \"All photo albums included\" and tick just the " +
@@ -1022,4 +1037,37 @@ private fun Choice(selected: Boolean, onClick: () -> Unit, text: String, enabled
             borderColor = Color(0xFFCCCCCC), selectedBorderColor = Green,
         ),
     )
+}
+
+// ---------------------------------------------------------------- Google Photos picker
+
+@Composable
+private fun PickerPanel(state: UiState, vm: AppViewModel, onPickPhotos: () -> Unit) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Google Photos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Choose photos in Google Photos (up to 2,000 at a time, for example a whole month) and the app looks for " +
+                    "duplicates among everything you've picked so far. Google doesn't let apps delete, so you delete the extras in Google Photos.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (state.pickedCount > 0) Text("Picked so far: ${state.pickedCount} photos.", style = MaterialTheme.typography.bodySmall)
+            if (state.scanningThis) {
+                ScanProgressView(state)
+            } else {
+                Button(
+                    onClick = onPickPhotos,
+                    enabled = !state.scanning && !state.pickerBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (state.pickerBusy) "Opening Google Photos…" else "Choose photos in Google Photos") }
+                Text(
+                    "Tip: pick about a month at a time; next time pick the month before. Duplicates are found across all your picks.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (state.pickedCount > 0 && !state.scanning) {
+                TextButton(onClick = { vm.forgetPicked() }) { Text("Forget picked photos") }
+            }
+        }
+    }
 }
