@@ -32,6 +32,15 @@ see <a href="support.html">Support</a>.</p>
 <tr><td>Smart features (on-phone AI; can be switched off in Settings)</td>
 <td>To sort photos into smart albums (people, pets, food, nature, documents), to read the words in screenshots and documents so different ones aren't called duplicates, and, on phones that have Gemini Nano, to describe a photo when you ask. This uses Google ML Kit and Android's AICore, which run on your phone.</td>
 <td>Photos and the text read from them stay on your phone. ML Kit sends Google technical usage data, such as device model, app version, speed and error codes, but not your photos. Gemini Nano is downloaded once by Android's AICore when you ask for it.</td></tr>
+<tr><td>Folders and files you pick for "Other clouds" (Android's file picker: Google Drive, OneDrive, Dropbox, SD card, USB…)</td>
+<td>To find duplicates among them and, when you ask, delete the extra copies through the app that provides them.</td>
+<td>Read on your phone through Android. Small fingerprints are kept in the app's private storage. Deleting happens in that storage or cloud (most clouds keep a copy in their own trash).</td></tr>
+<tr><td>Dropbox or OneDrive, if you connect them (sign-in in your browser)</td>
+<td>To list your photos there, download small previews to compare them, and delete extra copies when you ask.</td>
+<td>The app talks directly to Dropbox or Microsoft; nothing goes to us. Sign-in tokens, previews and fingerprints stay in the app's private storage. "Disconnect" removes them.</td></tr>
+<tr><td>Family cleanup lists</td>
+<td>When you choose "Share my forwards list", the app makes a small file with the size and 64-bit look-alike value of each WhatsApp image. It contains no pictures, names or locations.</td>
+<td>Only shared where you send it (for example a WhatsApp group). Opening a list someone sent compares it on your phone only.</td></tr>
 <tr><td>Notifications</td><td>To show scan progress and the optional weekly "you could free space" message.</td><td>On your device only.</td></tr>
 <tr><td>Permission to move or delete selected photos (Android's own confirmation dialog)</td>
 <td>Only when you choose to move photos into an album or delete duplicates.</td>
@@ -47,7 +56,7 @@ They are deleted when you clear the app's storage or uninstall the app.</p>
 
 <h2>What we do not do</h2>
 <ul>
-<li>We do not collect, transmit or sell personal data. The app has no servers of its own; its only network connections are to Google, for sign-in, for photos you pick from Google Photos, and for the technical usage data that Google ML Kit sends (see <a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's ML Kit data disclosure</a>).</li>
+<li>We do not collect, transmit or sell personal data. The app has no servers of its own; its only network connections are to Google, for sign-in, for photos you pick from Google Photos, to Dropbox or Microsoft if you connect them, and for the technical usage data that Google ML Kit sends (see <a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's ML Kit data disclosure</a>).</li>
 <li>No advertising, analytics, crash reporting or tracking SDKs of our own.</li>
 <li>Your photos are never uploaded for AI processing. All smart features run on your phone.</li>
 <li>No access to your whole Google Photos library: only photos you pick in Google's picker, or Takeout files you choose.</li>

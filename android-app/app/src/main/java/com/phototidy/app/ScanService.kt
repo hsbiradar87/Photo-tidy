@@ -51,6 +51,8 @@ class ScanService : Service() {
         scope.launch {
             when {
                 lib == Library.DEVICE -> ScanEngine.scanDevice(this@ScanService)
+                lib == Library.CLOUDS -> ScanEngine.scanClouds(this@ScanService)
+                lib == Library.ALL -> ScanEngine.scanAll(this@ScanService)
                 plan == null -> ScanEngine.regroupTakeout(this@ScanService)
                 plan is TakeoutPlan.Picker -> ScanEngine.scanPicker(this@ScanService, plan.token, plan.sessionId)
                 else -> ScanEngine.scanTakeout(this@ScanService, TakeoutState.files(this@ScanService), plan)

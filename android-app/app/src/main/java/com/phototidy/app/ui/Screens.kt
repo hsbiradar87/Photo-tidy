@@ -109,6 +109,7 @@ import com.phototidy.app.data.TakeoutPlan
 import com.phototidy.app.data.Library
 import com.phototidy.app.data.Nano
 import com.phototidy.app.data.SmartAlbum
+import com.phototidy.app.data.RemoteCloud
 import com.phototidy.app.data.Features
 import com.phototidy.app.data.PhotoSource
 import com.phototidy.app.data.Strictness
@@ -127,6 +128,7 @@ fun PhotoTidyApp(
     onPickPhotos: () -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
+    actions: AppActions = AppActions(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -169,7 +171,7 @@ fun PhotoTidyApp(
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
                         }
                         if (state.scanned && !state.scanning && (!state.isCloud || state.takeoutRead > 0)) IconButton(
-                            onClick = { if (state.isCloud) vm.regroupTakeout() else vm.scan() },
+                            onClick = { vm.scanCurrent() },
                         ) {
                             Icon(Icons.Filled.Refresh, contentDescription = "Scan again")
                         }
@@ -179,7 +181,7 @@ fun PhotoTidyApp(
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 saved.SaveableStateProvider(stateKey(screen)) { when (screen) {
-                    Screen.Home -> HomeScreen(state, vm, onAskPermission, onPickTakeout, onPickPhotos)
+                    Screen.Home -> HomeScreen(state, vm, onAskPermission, onPickTakeout, onPickPhotos, actions)
                     Screen.Duplicates -> DuplicatesScreen(state, vm, ask)
                     is Screen.Group -> GroupScreen(state, screen.groupId, vm, ask)
                     is Screen.Source -> SourceScreen(state, screen.source, vm, ask)
@@ -189,6 +191,7 @@ fun PhotoTidyApp(
                     is Screen.Suggestions -> SuggestionsScreen(state, screen.kind, vm, ask)
                     is Screen.Smart -> SmartScreen(state, screen.album, vm, ask)
                     is Screen.Search -> SearchScreen(state, screen.query, vm)
+                    Screen.Family -> FamilyScreen(state, vm, ask)
                 } }
                 if (state.scanningThis && screen != Screen.Home) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
@@ -234,12 +237,16 @@ private fun titleFor(s: Screen, st: UiState) = when (s) {
     is Screen.Suggestions -> s.kind.label
     is Screen.Smart -> s.album.label
     is Screen.Search -> "\u201c${s.query}\u201d"
+    Screen.Family -> "Family cleanup"
 }
 
 // ---------------------------------------------------------------- Home
 
 @Composable
-private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit, onPickPhotos: () -> Unit) {
+private fun HomeScreen(
+    state: UiState, vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit, onPickPhotos: () -> Unit,
+    actions: AppActions,
+) {
     // On tablets and unfolded foldables keep the list readable instead of stretching it edge to edge.
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -260,7 +267,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                                 activeContainerColor = Green, activeContentColor = Color.White,
                                 inactiveContainerColor = Color.White, inactiveContentColor = Color(0xFF444444),
                             ),
-                        ) { Text(l.label) }
+                        ) { Text(l.short, maxLines = 1) }
                     }
                 }
             }
@@ -279,6 +286,16 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
         if (state.isCloud) {
             item { PickerPanel(state, vm, onPickPhotos) }
             item { TakeoutPanel(state, vm, onPickTakeout) }
+        } else if (state.library == Library.CLOUDS) {
+            item { CloudsPanel(state, vm, actions) }
+        } else if (state.library == Library.ALL) {
+            item {
+                InfoCard(
+                    "Everything in one place",
+                    "Finds copies across this phone, the Google Photos photos read so far and your other clouds. " +
+                        "Scan each library once first; then scan here to compare them together.",
+                ) {}
+            }
         } else {
             if (state.access == Access.NONE) {
                 item {
@@ -319,8 +336,9 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                             onClick = { vm.regroupTakeout() }, enabled = !state.scanning, modifier = Modifier.fillMaxWidth(),
                         ) { Text("Find duplicates again with this setting") }
                     } else {
-                        Button(onClick = { vm.scan() }, enabled = !state.scanning, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (state.scanned) "Scan again" else "Scan my photos")
+                        val nothing = state.library == Library.CLOUDS && state.folders.isEmpty() && state.connected.isEmpty()
+                        Button(onClick = { vm.scanCurrent() }, enabled = !state.scanning && !nothing, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (state.scanned) "Scan again" else if (state.library == Library.DEVICE) "Scan my photos" else "Scan ${state.library.label.lowercase()}")
                         }
                     }
                 }
@@ -390,6 +408,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                     }
                 }
             }
+            item { FamilyCard(state, vm, actions) }
             if (state.features.storageOverview) {
                 item {
                     OutlinedButton(onClick = { vm.open(Screen.Storage) }, modifier = Modifier.fillMaxWidth()) {
@@ -467,7 +486,7 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
             items(state.groups, key = { it.id }) { g -> GroupRow(g, state.cloudDeleted) { vm.open(Screen.Group(g.id)) } }
         }
         if (extras.isNotEmpty() && !state.isCloud) ActionBar("${extras.size} extra photos · ${bytes(extras.sumOf { it.size })}") {
-                    OutlinedButton(onClick = {
+                    if (state.canMove) OutlinedButton(onClick = {
                         ask(Confirm(
                             "Move ${extras.size} extra photos to \"To delete\"?",
                             "They go to the folder Pictures/To delete so you can look through them later and delete them in one go. Android will ask you to allow this.",
@@ -478,7 +497,7 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
                         onClick = {
                             ask(Confirm(
                                 "Delete ${extras.size} extra photos?",
-                                "This frees about ${bytes(extras.sumOf { it.size })}. They go to the phone's trash, where they can be restored for about 30 days. Android will ask you to confirm.",
+                                whereTheyGo(extras),
                                 "Delete", true,
                             ) { vm.trash(extras) })
                         },
@@ -607,7 +626,7 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
         }
     }
     if (!state.isCloud) ActionBar("Keeping ${keep.size} · ${others.size} to remove") {
-                    OutlinedButton(enabled = others.isNotEmpty(), onClick = {
+                    if (state.canMove) OutlinedButton(enabled = others.isNotEmpty(), onClick = {
                         ask(Confirm(
                             "Move ${others.size} photo(s) to \"To delete\"?",
                             "They go to Pictures/To delete to delete later. Android will ask you to allow this.",
@@ -620,7 +639,7 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                         onClick = {
                             ask(Confirm(
                                 "Delete ${others.size} photo(s)?",
-                                "They go to the phone's trash (restorable for about 30 days). Android will ask you to confirm.",
+                                whereTheyGo(others),
                                 "Delete", true,
                             ) { vm.trash(others) })
                         },
@@ -715,7 +734,7 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
                         },
                     ) { Text("Delete all") }
         }
-    } else if (!state.isCloud && source != PhotoSource.TO_DELETE && notSorted.isNotEmpty()) {
+    } else if (state.canMove && source != PhotoSource.TO_DELETE && notSorted.isNotEmpty()) {
         ActionBar("${notSorted.size} not sorted yet") {
                     Button(onClick = {
                         ask(Confirm(
@@ -785,6 +804,125 @@ private fun ZoomablePhoto(p: Photo) {
             ContentScale.Fit,
         )
     }
+}
+
+/** Things the screens ask the Activity to do (pickers, browser sign-in, sharing a file). */
+class AppActions(
+    val addFolder: () -> Unit = {},
+    val pickFiles: () -> Unit = {},
+    val connect: (RemoteCloud) -> Unit = {},
+    val shareFile: (java.io.File) -> Unit = {},
+    val openFamilyList: () -> Unit = {},
+)
+
+/** Other clouds: Dropbox / OneDrive sign-in, plus folders and files from any app's storage. */
+@Composable
+private fun CloudsPanel(state: UiState, vm: AppViewModel, actions: AppActions) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Other clouds", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            val direct = RemoteCloud.entries.filter { it.available }
+            if (direct.isNotEmpty()) {
+                Text("Connect directly (reads the whole cloud; deleting moves files to that cloud's trash):", style = MaterialTheme.typography.bodySmall)
+                direct.forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(c.label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        if (c in state.connected) {
+                            Text("Connected ✓", color = Green)
+                            TextButton(onClick = { vm.disconnect(c) }) { Text("Disconnect") }
+                        } else Button(onClick = { actions.connect(c) }) { Text("Connect") }
+                    }
+                }
+                HorizontalDivider()
+            }
+            Text(
+                "Add folders or photos from Google Drive, OneDrive, Dropbox, an SD card or a USB drive. " +
+                    "Android's file picker shows every place your apps make available.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = actions.addFolder) { Text("Add a folder") }
+                OutlinedButton(onClick = actions.pickFiles) { Text("Pick photos") }
+            }
+            Text(
+                "Tip: Google Drive lets apps open single files but not whole folders; pick photos from it instead.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            state.folders.forEach { e ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text((if (e.isFolder) "📁 " else "🖼 ") + e.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { vm.removeFolder(e) }) { Text("Remove") }
+                }
+            }
+        }
+    }
+}
+
+/** Family cleanup: share a list of forwards, or open one a family member sent. */
+@Composable
+private fun FamilyCard(state: UiState, vm: AppViewModel, actions: AppActions) {
+    val forwards = state.photos.filter { it.source == PhotoSource.WHATSAPP && !it.isVideo }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Family cleanup", fontWeight = FontWeight.SemiBold)
+            Text(
+                "The same forwards and memes fill everyone's phone. Share a list of yours (just fingerprints, no photos) " +
+                    "in the family group; anyone with Photo Tidy can open it and clear the same ones.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            state.familyBusy?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = forwards.isNotEmpty() && state.familyBusy == null,
+                    onClick = { vm.shareFamilyList(forwards, actions.shareFile) },
+                ) { Text("Share my forwards list (${forwards.size})") }
+                OutlinedButton(enabled = state.familyBusy == null, onClick = actions.openFamilyList) { Text("Open a family list") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FamilyScreen(state: UiState, vm: AppViewModel, ask: (Confirm) -> Unit) {
+    val photos = state.familyMatches
+    val deletable = photos.filter { !it.isCloud }
+    Column(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            modifier = Modifier.weight(1f),
+            columns = GridCells.Adaptive(100.dp),
+            contentPadding = PaddingValues(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    state.familyBusy ?: if (photos.isEmpty()) "None of the shared forwards are in ${state.library.label}."
+                    else "${photos.size} of the shared forwards are in ${state.library.label} · ${bytes(photos.sumOf { it.size })}",
+                    modifier = Modifier.padding(6.dp),
+                )
+            }
+            items(photos, key = { it.id }) { p ->
+                Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p, photos)) })
+            }
+        }
+        if (deletable.isNotEmpty() && state.familyBusy == null) ActionBar("${deletable.size} photos · ${bytes(deletable.sumOf { it.size })}") {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = Danger),
+                onClick = {
+                    ask(Confirm("Delete ${deletable.size} shared forwards?", whereTheyGo(deletable), "Delete", true) { vm.trash(deletable) })
+                },
+            ) { Text("Delete all") }
+        }
+    }
+}
+
+/** What happens to deleted photos, depending on where they are. */
+private fun whereTheyGo(photos: List<Photo>): String {
+    val parts = ArrayList<String>()
+    if (photos.any { it.isDevice }) parts += "Phone photos go to the phone's trash (restorable for about 30 days); Android will ask you to confirm."
+    if (photos.any { it.isDocument || it.isRemote }) parts += "Cloud files are deleted in that cloud (most keep them in their own trash for a while)."
+    if (photos.any { it.isCloud }) parts += "Google Photos copies must be deleted in Google Photos itself."
+    return "This frees about ${bytes(photos.sumOf { it.size })}. " + parts.joinToString(" ")
 }
 
 /** "You've freed 4.2 GB": the running total that makes tidying feel worth it. */
@@ -915,7 +1053,7 @@ private fun SmartScreen(state: UiState, album: SmartAlbum, vm: AppViewModel, ask
                 Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p, photos)) })
             }
         }
-        if (!state.isCloud && notMoved.isNotEmpty()) {
+        if (state.canMove && notMoved.isNotEmpty()) {
             ActionBar("${notMoved.size} not in the album folder yet") {
                 Button(onClick = {
                     ask(Confirm(
@@ -1140,7 +1278,7 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
         }
     }
     if (!state.isCloud) ActionBar(if (chosen.isEmpty()) "Tap photos to select" else "${chosen.size} selected · ${bytes(chosen.sumOf { it.size })}") {
-                    OutlinedButton(enabled = chosen.isNotEmpty(), onClick = {
+                    if (state.canMove) OutlinedButton(enabled = chosen.isNotEmpty(), onClick = {
                         ask(Confirm(
                             "Move ${chosen.size} photo(s) to \"To delete\"?",
                             "They go to Pictures/To delete to delete later. Android will ask you to allow this.",
@@ -1153,7 +1291,7 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
                         onClick = {
                             ask(Confirm(
                                 "Delete ${chosen.size} photo(s)?",
-                                "This frees about ${bytes(chosen.sumOf { it.size })}. They go to the phone's trash (restorable for about 30 days). Android will ask you to confirm.",
+                                whereTheyGo(chosen),
                                 "Delete", true,
                             ) { vm.trash(chosen); selected = emptySet() })
                         },

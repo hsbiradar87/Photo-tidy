@@ -4,7 +4,8 @@
 | What | Link |
 | --- | --- |
 | Repository | https://github.com/hsbiradar87/Photo-tidy |
-| App downloads (APK, every version) | https://github.com/hsbiradar87/Photo-tidy/releases |
+| Latest stable app (APK) | https://github.com/hsbiradar87/Photo-tidy/releases/latest |
+| All versions and test builds | https://github.com/hsbiradar87/Photo-tidy/releases |
 | Builds and workflows | https://github.com/hsbiradar87/Photo-tidy/actions |
 | Repository secrets (sign-in, Play upload) | https://github.com/hsbiradar87/Photo-tidy/settings/secrets/actions |
 | GitHub Pages settings | https://github.com/hsbiradar87/Photo-tidy/settings/pages |
@@ -26,6 +27,8 @@
 | Photos Picker API | https://console.cloud.google.com/apis/library/photospicker.googleapis.com |
 | Google Play Android Developer API | https://console.cloud.google.com/apis/library/androidpublisher.googleapis.com |
 | Play Console | https://play.google.com/console |
+| Dropbox App Console | https://www.dropbox.com/developers/apps |
+| Microsoft app registrations (OneDrive) | https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade |
 
 ## Google documentation behind the app's choices
 | Topic | Link |

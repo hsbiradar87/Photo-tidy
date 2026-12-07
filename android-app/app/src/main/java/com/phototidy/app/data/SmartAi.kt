@@ -60,7 +60,7 @@ object SmartAi {
     /** A reasonably sharp copy of the photo for ML Kit: phone thumbnail, or the saved Google Photos thumbnail. */
     fun load(ctx: Context, p: Photo, size: Int = SIZE): Bitmap? = try {
         if (p.uri.scheme == "file") BitmapFactory.decodeFile(p.uri.path)
-        else ctx.contentResolver.loadThumbnail(p.uri, Size(size, size), null)
+        else FolderLibrary.smallBitmap(ctx.contentResolver, p.uri, size)
     } catch (e: Exception) {
         null
     }

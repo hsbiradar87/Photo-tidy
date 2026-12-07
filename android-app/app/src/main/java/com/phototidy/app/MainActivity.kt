@@ -43,6 +43,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import com.phototidy.app.ui.AppViewModel
 import com.phototidy.app.ui.PhotoTidyApp
+import com.phototidy.app.ui.AppActions
+import com.phototidy.app.data.RemoteCloud
+import androidx.core.content.FileProvider
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -68,6 +71,61 @@ class MainActivity : ComponentActivity() {
 
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    /** Keep read (and, where the provider allows, delete) access to picked cloud files after a restart. */
+    private fun keep(u: Uri) {
+        val rw = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { contentResolver.takePersistableUriPermission(u, rw) }
+            .onFailure { runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+    }
+
+    /** "Other clouds": a whole folder from any storage app (SD card, USB, OneDrive, Dropbox, Nextcloud…). */
+    private val addFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        keep(uri)
+        vm.addFolders(listOf(uri), folder = true)
+    }
+
+    /** "Other clouds": single photos, e.g. from Google Drive, which doesn't offer whole folders. */
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNullOrEmpty()) return@registerForActivityResult
+        uris.forEach(::keep)
+        vm.addFolders(uris, folder = false)
+    }
+
+    /** A family list someone shared. */
+    private val openFamily = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.openFamilyList(uri)
+    }
+
+    private fun shareFile(f: java.io.File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
+        val send = Intent(Intent.ACTION_SEND).setType("application/json")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_TEXT, "Photo Tidy family list: open it in Photo Tidy (Family cleanup > Open a family list) to clear these forwards too.")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(send, "Share the family list"))
+    }
+
+    private fun connect(c: RemoteCloud) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(vm.connectUrl(c)))) }
+            .onFailure { Toast.makeText(this, "No browser found to sign in.", Toast.LENGTH_LONG).show() }
+    }
+
+    /** The browser coming back after Dropbox / OneDrive sign-in, or a family list opened from another app. */
+    private fun handle(intent: Intent?) {
+        val data = intent?.data ?: return
+        when {
+            data.scheme == "com.phototidy.app" || data.scheme == "msauth" -> vm.cloudReturned(data)
+            intent.action == Intent.ACTION_VIEW && data.scheme == "content" -> vm.openFamilyList(data)
+        }
+        intent.data = null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
     /** Google's "allow Photo Tidy to see photos you pick" consent screen. */
     private val photosConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         try {
@@ -81,6 +139,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handle(intent)
         // Thumbnails for videos too.
         Coil.setImageLoader(ImageLoader.Builder(this).components { add(VideoFrameDecoder.Factory()) }.build())
         WeeklyScanWorker.schedule(this, FeatureStore.load(this).weeklyScan)
@@ -117,6 +176,13 @@ class MainActivity : ComponentActivity() {
                 onSignIn = ::signIn,
                 onSignOut = ::signOut,
                 onPickTakeout = { pickTakeout.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                actions = AppActions(
+                    addFolder = { addFolder.launch(null) },
+                    pickFiles = { pickFiles.launch(arrayOf("image/*", "video/*")) },
+                    connect = ::connect,
+                    shareFile = ::shareFile,
+                    openFamilyList = { openFamily.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) },
+                ),
             )
         }
     }

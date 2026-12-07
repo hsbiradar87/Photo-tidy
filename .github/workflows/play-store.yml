@@ -56,12 +56,15 @@ jobs:
           UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
           UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
+          ONEDRIVE_SIGNATURE_HASH: ${{ secrets.ONEDRIVE_PLAY_SIGNATURE_HASH }}
         run: |
           echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
           export UPLOAD_KEYSTORE_FILE="$RUNNER_TEMP/upload-key.jks"
           # Always-increasing version number: minutes since 2024-01-01.
           export VERSION_CODE=$(( ($(date +%s) - 1704067200) / 60 ))
-          export VERSION_NAME="0.1.${{ github.run_number }}"
+          export VERSION_NAME="1.0.${{ github.run_number }}"
           echo "Version $VERSION_NAME ($VERSION_CODE)"
           chmod +x gradlew
           ./gradlew --no-daemon bundleRelease

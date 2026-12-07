@@ -13,10 +13,17 @@ android {
         minSdk = 30          // Android 11+: needed for the system "move to trash" and "allow edit" dialogs
         targetSdk = 35
         // Play Store needs a bigger number for every upload; the publish workflow sets VERSION_CODE.
-        versionCode = (System.getenv("VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        // Minutes since 2024-01-01 (same as the Play workflow), so test builds, stable releases and Play uploads always go up together.
+        versionCode = (System.getenv("VERSION_CODE")?.toIntOrNull()
+            ?: ((System.currentTimeMillis() / 60_000L) - 28_401_120L).toInt())
         // Google sign-in: the "Web client" ID from Google Cloud, given to GitHub as the GOOGLE_WEB_CLIENT_ID secret.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${System.getenv("GOOGLE_WEB_CLIENT_ID") ?: ""}\"")
-        versionName = System.getenv("VERSION_NAME") ?: ("0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0"))
+        // Other clouds (optional): Dropbox "App key" and Microsoft "Application (client) ID", as GitHub secrets.
+        buildConfigField("String", "DROPBOX_APP_KEY", "\"${System.getenv("DROPBOX_APP_KEY") ?: ""}\"")
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${System.getenv("ONEDRIVE_CLIENT_ID") ?: ""}\"")
+        // Microsoft redirect: base64 SHA-1 of the signing key. Default = the test (debug) key; Play builds set their own.
+        buildConfigField("String", "ONEDRIVE_SIGNATURE_HASH", "\"${System.getenv("ONEDRIVE_SIGNATURE_HASH")?.takeIf { it.isNotBlank() } ?: "eu2f0NlRluV1JXY/WkFnAmZu4Ik="}\"")
+        versionName = System.getenv("VERSION_NAME") ?: ("1.0.0-test." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0"))
     }
 
     signingConfigs {

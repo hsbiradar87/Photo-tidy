@@ -9,6 +9,11 @@ import com.phototidy.app.ScanService
 import com.phototidy.app.WeeklyScanWorker
 import com.phototidy.app.MonthlyReminderWorker
 import com.phototidy.app.data.SpaceStats
+import com.phototidy.app.data.CloudAuth
+import com.phototidy.app.data.FamilyShare
+import com.phototidy.app.data.FolderLibrary
+import com.phototidy.app.data.RemoteCloud
+import com.phototidy.app.data.RemoteImporter
 import com.phototidy.app.data.FeatureStore
 import com.phototidy.app.data.Features
 import com.phototidy.app.data.Library
@@ -51,6 +56,7 @@ sealed interface Screen {
     data class Suggestions(val kind: Suggestion) : Screen
     data class Smart(val album: SmartAlbum) : Screen
     data class Search(val query: String) : Screen
+    data object Family : Screen
 }
 
 /** Groups of photos the app suggests clearing (each can be switched off in Settings). */
@@ -89,7 +95,16 @@ data class UiState(
     val describing: Long? = null,
     /** Space freed with Photo Tidy so far. */
     val stats: SpaceStats = SpaceStats(),
+    /** Folders and files picked for "Other clouds". */
+    val folders: List<FolderLibrary.Entry> = emptyList(),
+    /** Dropbox / OneDrive signed in on this phone. */
+    val connected: Set<RemoteCloud> = emptySet(),
+    /** Photos on this phone (or the current library) that match a family list someone shared. */
+    val familyMatches: List<Photo> = emptyList(),
+    val familyBusy: String? = null,
 ) {
+    /** Moving into folders works only for this phone's own photos. */
+    val canMove: Boolean get() = library == Library.DEVICE
     val screen: Screen get() = stack.last()
     val isCloud: Boolean get() = library == Library.GOOGLE_PHOTOS
     val scanning: Boolean get() = progress.running
@@ -175,6 +190,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 takeoutFiles = TakeoutState.files(app).map { u -> u to displayName(u) },
                 cloudDeleted = TakeoutState.deleted(app),
                 stats = SpaceStats.load(app),
+                folders = FolderLibrary.entries(app),
+                connected = RemoteCloud.entries.filter { c -> CloudAuth.connected(app, c) }.toSet(),
                 takeoutLeft = TakeoutState.left(app),
             )
         }
@@ -295,6 +312,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- scanning (runs in the background service) ----------
+    /** Scans the library on screen. */
+    fun scanCurrent() = when (_state.value.library) {
+        Library.DEVICE -> scan()
+        Library.GOOGLE_PHOTOS -> regroupTakeout()
+        Library.CLOUDS -> startScan(Library.CLOUDS, null)
+        Library.ALL -> startScan(Library.ALL, null)
+    }
+
+    // ---------- other clouds ----------
+    fun addFolders(uris: List<Uri>, folder: Boolean) {
+        FolderLibrary.add(ctx, uris, folder)
+        _state.update { it.copy(folders = FolderLibrary.entries(ctx)) }
+    }
+    fun removeFolder(e: FolderLibrary.Entry) {
+        FolderLibrary.remove(ctx, e)
+        _state.update { it.copy(folders = FolderLibrary.entries(ctx)) }
+    }
+    /** Address of the cloud's sign-in page; the Activity opens it in the browser. */
+    fun connectUrl(c: RemoteCloud): String = CloudAuth.start(ctx, c)
+    fun cloudReturned(uri: Uri) {
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { CloudAuth.complete(ctx, uri) } }
+            r.onSuccess { c ->
+                _state.update { it.copy(connected = it.connected + c, message = "${c.label} connected. Scanning it now.", library = Library.CLOUDS, stack = listOf(Screen.Home)) }
+                ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("library", Library.CLOUDS.name).apply()
+                startScan(Library.CLOUDS, null)
+            }.onFailure { e -> _state.update { it.copy(message = "Couldn't connect: ${e.message}") } }
+        }
+    }
+    fun disconnect(c: RemoteCloud) {
+        viewModelScope.launch(Dispatchers.IO) { CloudAuth.disconnect(ctx, c) }
+        _state.update { it.copy(connected = it.connected - c, message = "${c.label} disconnected. Its previews were removed from this phone.") }
+    }
+
+    // ---------- family cleanup ----------
+    /** Builds the family list from the given photos and hands the file to [share]. */
+    fun shareFamilyList(photos: List<Photo>, share: (java.io.File) -> Unit) {
+        _state.update { it.copy(familyBusy = "Preparing the list…") }
+        viewModelScope.launch {
+            val f = withContext(Dispatchers.IO) { runCatching { FamilyShare.export(ctx, photos) } }
+            _state.update { it.copy(familyBusy = null) }
+            f.onSuccess(share).onFailure { e -> _state.update { it.copy(message = "Couldn't make the list: ${e.message}") } }
+        }
+    }
+    fun openFamilyList(uri: Uri) {
+        val photos = _state.value.photos
+        if (photos.isEmpty()) {
+            _state.update { it.copy(message = "Scan this library first, then open the family list again.") }
+            return
+        }
+        _state.update { it.copy(familyBusy = "Looking for the shared forwards…", stack = it.stack + Screen.Family) }
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { FamilyShare.match(ctx, FamilyShare.read(ctx, uri), photos) { d, t -> _state.update { it.copy(familyBusy = "Looking for the shared forwards… $d of $t") } } }
+            }
+            r.onSuccess { m -> _state.update { it.copy(familyBusy = null, familyMatches = m) } }
+                .onFailure { e -> _state.update { it.copy(familyBusy = null, message = "Couldn't read the list: ${e.message}") } }
+        }
+    }
+
     fun scan() {
         ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putBoolean("deviceScanned", true).apply()
         startScan(Library.DEVICE, null)
@@ -366,7 +443,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- actions ----------
     /** Move to the phone's trash. Android asks "Allow Photo Tidy to move N items to trash?". */
-    fun trash(photos: List<Photo>) {
+    fun trash(all: List<Photo>) {
+        val docs = all.filter { it.isDocument }
+        val remote = all.filter { it.isRemote }
+        val photos = all.filter { it.isDevice }
+        val gp = all.count { it.isCloud }
+        if (docs.isNotEmpty() || remote.isNotEmpty()) {
+            viewModelScope.launch {
+                val gone = withContext(Dispatchers.IO) {
+                    val d = FolderLibrary.delete(ctx, docs).first
+                    val r = RemoteCloud.entries.flatMap { c ->
+                        val mine = remote.filter { it.remote?.startsWith(c.name.lowercase() + ":") == true }
+                        if (mine.isEmpty()) emptyList() else runCatching { RemoteImporter(ctx, c).delete(mine) }.getOrDefault(emptyList())
+                    }
+                    d + r
+                }
+                val stats = SpaceStats.add(ctx, gone.sumOf { it.size }, gone.size)
+                val ids = gone.map { it.id }.toSet()
+                Library.entries.forEach { ScanEngine.forget(it, ids) }
+                val failed = docs.size + remote.size - gone.size
+                _state.update {
+                    it.copy(stats = stats, familyMatches = it.familyMatches.filter { p -> p.id !in ids }, message =
+                        "Deleted ${gone.size} from your clouds (most keep them in their own trash for a while)." +
+                            (if (failed > 0) " $failed couldn't be deleted there." else "") +
+                            (if (gp > 0) " $gp Google Photos copies must be deleted in Google Photos." else ""))
+                }
+            }
+        }
+        if (photos.isEmpty()) return
         var count = 0
         val sizes = photos.associate { it.uri to it.size }
         startBatches(photos.map { it.uri }) { chunk ->
@@ -431,8 +535,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun scanAfter(msg: String) {
-        _state.update { it.copy(message = msg) }
-        scan()
+        _state.update { it.copy(message = msg, familyMatches = it.familyMatches.filter { p -> !p.isDevice }) }
+        when (_state.value.library) {
+            Library.DEVICE -> scan()
+            Library.ALL -> startScan(Library.ALL, null)
+            else -> {}
+        }
     }
 
 

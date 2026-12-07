@@ -22,8 +22,17 @@ data class Photo(
     val cloudKey: String? = null,
     val isVideo: Boolean = false,
     val durationMs: Long = 0,
+    /** For photos in Dropbox or OneDrive read through their own API: "dropbox:<path>" or "onedrive:<item id>". */
+    val remote: String? = null,
 ) {
+    /** Google Photos (Takeout or picker): deleted by the person in Google Photos itself. */
     val isCloud: Boolean get() = webUrl != null || cloudKey != null
+    /** Dropbox / OneDrive photo the app can delete through that service (it goes to that service's trash). */
+    val isRemote: Boolean get() = remote != null
+    /** A file picked through Android's file picker (Google Drive, OneDrive, Dropbox, SD card, USB…). */
+    val isDocument: Boolean get() = uri.scheme == "content" && uri.authority != "media"
+    /** On this phone's own photo library (MediaStore). */
+    val isDevice: Boolean get() = !isCloud && !isRemote && !isDocument
     /** Key used to remember that this cloud photo was deleted in Google Photos. */
     val deleteKey: String? get() = webUrl ?: cloudKey
     val pixels: Long get() = width.toLong() * height.toLong()

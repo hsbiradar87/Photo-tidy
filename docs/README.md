@@ -2,6 +2,7 @@
 
 | File | What it is |
 | --- | --- |
+| [RELEASE_NOTES.md](RELEASE_NOTES.md) | What's in the current stable version |
 | [MANUAL_STEPS.md](MANUAL_STEPS.md) | Every manual step (Google Cloud, GitHub secrets, testing, Play Store), in order, with detailed clicks |
 | [LINKS.md](LINKS.md) | All links: repository, website pages, consoles, Google documentation |
 | [GOOGLE_SIGN_IN.md](GOOGLE_SIGN_IN.md) | Short version of the Google sign-in setup |

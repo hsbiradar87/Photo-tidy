@@ -119,6 +119,115 @@ object ScanEngine {
         }
     }
 
+    /** Other clouds: picked folders and files, plus Dropbox and OneDrive when connected (their lists are refreshed). */
+    fun scanClouds(ctx: Context) = run(Library.CLOUDS) {
+        val f = FeatureStore.load(ctx)
+        val parts = ArrayList<Pair<List<Photo>, Fingerprints>>()
+        var notes = ""
+        for (c in RemoteCloud.entries.filter { it.available && CloudAuth.connected(ctx, it) }) {
+            val imp = RemoteImporter(ctx, c)
+            try {
+                imp.sync(f.videos) { p, d, t -> report(Library.CLOUDS, p, d, t) }
+            } catch (e: Exception) {
+                notes += " ${c.label} couldn't be refreshed (${e.message?.take(80)}); showing what was read before."
+            }
+            parts += imp.loadSaved().filter { f.videos || !it.isVideo } to imp.fingerprints()
+        }
+        report(Library.CLOUDS, "Listing picked folders and files", 0, 0)
+        val folderPhotos = FolderLibrary.load(ctx, f.videos) { n -> report(Library.CLOUDS, "Listing picked folders and files", n, 0) }
+        val cache = HashCache(File(ctx.filesDir, "hashes_folders.bin")).apply { load() }
+        cache.retainOnly(folderPhotos.map { it.id }.toSet())
+        parts += folderPhotos to FolderFingerprints(ctx, cache)
+        val (photos, fp) = combine(parts)
+        findAndPublish(ctx, Library.CLOUDS, f, photos, fp, File(ctx.filesDir, "smart_clouds.bin"))
+        "Checked ${photos.size} photos in other clouds.$notes"
+    }
+
+    /** Everything at once: the phone, Google Photos (what was read) and other clouds, so copies across them show up. */
+    fun scanAll(ctx: Context) = run(Library.ALL) {
+        val f = FeatureStore.load(ctx)
+        val parts = ArrayList<Pair<List<Photo>, Fingerprints>>()
+        report(Library.ALL, "Reading photo lists", 0, 0)
+        val perm = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_IMAGES
+        else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        if (ctx.checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            (android.os.Build.VERSION.SDK_INT >= 34 &&
+                ctx.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        ) {
+            val resolver = ctx.contentResolver
+            val device = MediaScanner.loadPhotos(resolver) + (if (f.videos) MediaScanner.loadVideos(resolver) else emptyList())
+            val cache = HashCache(File(ctx.filesDir, "hashes.bin")).apply { load() }
+            parts += device to DeviceFingerprints(resolver, cache)
+        }
+        val takeout = TakeoutImporter(ctx)
+        val picker = PickerImporter(ctx)
+        parts += takeout.loadSaved() to takeout.fingerprints()
+        parts += picker.loadSaved() to picker.fingerprints()
+        for (c in RemoteCloud.entries) {
+            val imp = RemoteImporter(ctx, c)
+            if (imp.count() > 0) parts += imp.loadSaved() to imp.fingerprints()
+        }
+        val folderPhotos = FolderLibrary.load(ctx, f.videos)
+        val fcache = HashCache(File(ctx.filesDir, "hashes_folders.bin")).apply { load() }
+        parts += folderPhotos to FolderFingerprints(ctx, fcache)
+        val (photos0, fp) = combine(parts.map { (ps, fp) -> ps.filter { f.videos || !it.isVideo } to fp })
+        // Reuse what on-phone AI already worked out for each library.
+        val smart = _results.value.values.fold(emptyMap<Long, SmartInfo>()) { acc, r -> acc + r.smart }
+        val reader = if (f.smartAi) SmartAi.TextReader(ctx) else null
+        val r = try {
+            DuplicateFinder(fp, reader).find(photos0, f.strictness, f.bestShot) { p, d, t -> report(Library.ALL, p, d, t) }
+        } finally {
+            reader?.close()
+        }
+        publish(Library.ALL, LibraryResult(photos0, r.groups, r.quality, smart))
+        val places = r.groups.count { g -> g.photos.map { place(it) }.toSet().size > 1 }
+        "Checked ${photos0.size} photos everywhere. $places sets have copies in more than one place."
+    }
+
+    /** Where a photo lives, for "copies in more than one place". */
+    fun place(p: Photo): String = when {
+        p.isCloud -> "Google Photos"
+        p.isRemote -> p.relativePath.substringBefore('/')
+        p.isDocument -> p.relativePath.substringBefore('/')
+        else -> "This phone"
+    }
+
+    /** Several photo collections as one, each photo asking its own collection for fingerprints. */
+    private fun combine(parts: List<Pair<List<Photo>, Fingerprints>>): Pair<List<Photo>, Fingerprints> {
+        val owner = HashMap<Long, Fingerprints>()
+        val photos = ArrayList<Photo>()
+        for ((ps, fp) in parts) for (p in ps) if (owner.putIfAbsent(p.id, fp) == null) photos += p
+        val all = parts.map { it.second }.distinct()
+        return photos to object : Fingerprints {
+            override fun sha(p: Photo) = owner[p.id]?.sha(p)
+            override fun dhash(p: Photo) = owner[p.id]?.dhash(p)
+            override fun quality(p: Photo) = owner[p.id]?.quality(p)
+            override fun mini(p: Photo) = owner[p.id]?.mini(p)
+            override fun done() = all.forEach { it.done() }
+        }
+    }
+
+    private fun findAndPublish(ctx: Context, lib: Library, f: Features, photos: List<Photo>, fp: Fingerprints, smartFile: File) {
+        val reader = if (f.smartAi) SmartAi.TextReader(ctx) else null
+        val r = try {
+            DuplicateFinder(fp, reader).find(photos, f.strictness, f.bestShot) { p, d, t -> report(lib, p, d, t) }
+        } finally {
+            reader?.close()
+        }
+        publish(lib, LibraryResult(photos, r.groups, r.quality))
+        if (f.smartAi) {
+            val smart = SmartAi.classify(ctx, photos, smartFile) { p, d, t -> report(lib, p, d, t) }
+            publish(lib, LibraryResult(photos, r.groups, r.quality, smart))
+        }
+    }
+
+    /** Drops deleted photos from a library's results right away, without a new scan. */
+    fun forget(lib: Library, gone: Set<Long>) = _results.update { m ->
+        val r = m[lib] ?: return@update m
+        val groups = r.groups.map { g -> g.copy(photos = g.photos.filter { it.id !in gone }) }.filter { it.photos.size > 1 }
+        m + (lib to r.copy(photos = r.photos.filter { it.id !in gone }, groups = groups))
+    }
+
     private fun publish(lib: Library, r: LibraryResult) = _results.update { it + (lib to r) }
 
     private inline fun run(lib: Library, block: () -> String): Boolean {

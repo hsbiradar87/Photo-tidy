@@ -28,6 +28,8 @@ jobs:
       - name: Build APK
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug bundleRelease   # bundleRelease also runs the Play Store checks
@@ -40,13 +42,15 @@ jobs:
           name: PhotoTidy-apk
           path: android-app/PhotoTidy-*.apk
 
-      - name: Publish as a release (download it on your phone)
+      - name: Publish as a test build (download it on your phone)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: app-v0.1.${{ github.run_number }}
-          name: Photo Tidy 0.1.${{ github.run_number }}
+          name: Photo Tidy test build 0.1.${{ github.run_number }}
           body: |
-            Open this page on your Android phone (signed in to GitHub), tap the .apk file below and install it.
+            Test build with the newest changes. For everyday use, install the latest stable release instead.
+            Open this page on your Android phone, tap the .apk file below and install it.
             The first time, Android asks you to allow installing apps from your browser.
           files: android-app/PhotoTidy-*.apk
-          make_latest: true
+          prerelease: true
+          make_latest: false

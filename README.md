@@ -4,8 +4,10 @@ Tools to find duplicate photos and sort photos by where they came from (Camera, 
 
 | Folder | What it is | Works on |
 |---|---|---|
-| [`android-app/`](android-app/) | Android app: scans photos stored on the phone, shows duplicates side by side, sorts by source, deletes or parks duplicates in a "To delete" folder. | Photos on the phone |
+| [`android-app/`](android-app/) | Android app: finds exact copies and look-alikes, sorts by source, smart albums and search with on-phone AI, family cleanup. Nothing is deleted without confirmation. | This phone, Google Photos (picker or Takeout), Google Drive, OneDrive, Dropbox, SD card, USB, or all together |
 | [`takeout-finder/`](takeout-finder/) | Script for your computer: reads a Google Takeout export of Google Photos and makes a review page with "Open in Google Photos" links for each extra copy. | Your whole Google Photos cloud library |
+
+**Install:** [latest stable release](https://github.com/hsbiradar87/Photo-tidy/releases/latest) · [what's new](docs/RELEASE_NOTES.md)
 
 ## Why two tools
 Google's Photos API no longer lets apps read your whole library (since March 2025) and has never allowed

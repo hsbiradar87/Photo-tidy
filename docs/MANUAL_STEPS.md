@@ -19,7 +19,7 @@ web browser on github.com, console.cloud.google.com and play.google.com. No codi
 | 7 | Store listing, screenshots, forms, and the 14-day closed test | 1 hour, plus 14 days of testing | After step 5 |
 | 8 | Add the Play Store fingerprint to Google Cloud | 5 min | After step 5 |
 
-Later releases (other clouds, subscriptions, family cleanup) add a few more sign-ups, listed at the end.
+Optional extras (Dropbox and OneDrive direct connection, stable releases, subscriptions) are at the end.
 
 Two things to keep private: the upload key files from step 5 and the JSON key file from step 6. Never post them
 in chat or commit them to the repository.
@@ -280,17 +280,44 @@ sign-in works in the GitHub test app but fails in the Play version.
 
 **Done when:** sign-in works in the version installed from Play.
 
-## Later releases: extra sign-ups
+## Optional: connect Dropbox and OneDrive directly
 
-These only matter when that release is ready.
+Without this, Dropbox and OneDrive still work through **Other clouds > Add a folder / Pick photos** (Android's file
+picker). The direct connection reads the whole cloud and can delete there.
 
-| Release | What you'll do | Cost |
-| --- | --- | --- |
-| 3: OneDrive | Register an app in Microsoft Entra (portal.azure.com, App registrations) with your Microsoft account and note the Application (client) ID | Free |
-| 3: Dropbox | Create an app at dropbox.com/developers, scoped access, and note the App key | Free |
-| 3: Google Drive (whole Drive) | Full Drive access is a restricted scope. It needs Google's verification and a yearly third-party security assessment. The lighter option (Drive file picker) comes first | Picker free; full access costs money each year |
-| 4: Subscriptions | Play Console, **Monetize**, **Products**, **Subscriptions**: create "Photo Tidy Premium" with monthly and yearly prices. Also set up a payments profile (bank details) in Play Console | Google takes 15% of subscriptions |
-| 4: Family cleanup | Needs a small server to match photos between family members. Firebase's free tier is likely enough at first: create a Firebase project linked to the Photo Tidy Cloud project | Free to start |
+**Dropbox** (10 minutes, free)
+1. Open https://www.dropbox.com/developers/apps and sign in.
+2. **Create app**, choose **Scoped access**, then **Full Dropbox**. Give it a unique name, e.g. `PhotoTidy-yourname`.
+3. **Permissions** tab: tick `files.metadata.read`, `files.content.read`, `files.content.write`, then **Submit**.
+4. **Settings** tab, **OAuth 2 > Redirect URIs**: add `com.phototidy.app://dropbox` and click **Add**.
+5. Copy the **App key** (not the secret). On GitHub add the secret `DROPBOX_APP_KEY` with it.
+6. While the Dropbox app is in "Development" status, up to 500 people can connect. Apply for production in the
+   App Console before a big launch.
 
-The user count and ratings, not the feature list, are what make Google notice. After launch, ask every tester for
-an honest Play review and check the Play Console statistics weekly.
+**OneDrive (Microsoft)** (10 minutes, free)
+1. Open https://portal.azure.com, sign in with your Microsoft account, search **App registrations**, **New registration**.
+2. Name `Photo Tidy`; account types **Accounts in any organizational directory and personal Microsoft accounts**; **Register**.
+3. **Authentication > Add a platform > Android**: package `com.phototidy.app`, signature hash
+   `eu2f0NlRluV1JXY/WkFnAmZu4Ik=` (the test builds' key). **Configure**.
+4. **API permissions > Add a permission > Microsoft Graph > Delegated**: `Files.ReadWrite`, `User.Read`, `offline_access`.
+5. Copy the **Application (client) ID** from Overview. On GitHub add the secret `ONEDRIVE_CLIENT_ID` with it.
+6. For the Play Store version: after step 8 above, add a second Android platform with the Play signing key's hash
+   (base64 of its SHA-1; ask Claude to convert it), and add it on GitHub as `ONEDRIVE_PLAY_SIGNATURE_HASH`.
+
+After adding the secrets, run **Actions > Build Android app > Run workflow**. "Connect" buttons then appear under
+**Other clouds**.
+
+## Stable releases
+
+- Test builds appear on every change as "Photo Tidy test build 0.1.N" (marked pre-release).
+- Stable versions: **Actions > Stable release > Run workflow**, enter a version such as `1.0.1`. It publishes
+  "Photo Tidy 1.0.1" with the notes from `docs/RELEASE_NOTES.md` and marks it as the latest release.
+
+## Later: subscriptions
+
+| What you'll do | Cost |
+| --- | --- |
+| Play Console, **Monetize**, **Products**, **Subscriptions**: create "Photo Tidy Premium" with monthly and yearly prices, and set up a payments profile (bank details) | Google takes 15% of subscriptions |
+
+All features are free in 1.0.0. The user count and ratings, not the feature list, are what make Google notice.
+After launch, ask every tester for an honest Play review and check the Play Console statistics weekly.
