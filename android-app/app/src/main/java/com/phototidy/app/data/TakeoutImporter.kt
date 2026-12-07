@@ -137,6 +137,7 @@ class TakeoutImporter(private val context: Context) {
             override fun sha(p: Photo) = byId[p.id]?.sha
             override fun dhash(p: Photo) = byId[p.id]?.dhash
             override fun quality(p: Photo) = byId[p.id]?.quality
+            override fun mini(p: Photo) = Hashing.miniFromFile(byId[p.id]?.thumb)
         }
     }
 

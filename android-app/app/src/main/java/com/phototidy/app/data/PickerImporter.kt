@@ -102,6 +102,7 @@ class PickerImporter(private val context: Context) {
             override fun sha(p: Photo): String? = byId[p.id]?.let { e -> e.dhash?.let { "look:$it:${e.width}x${e.height}" } }
             override fun dhash(p: Photo) = byId[p.id]?.dhash
             override fun quality(p: Photo) = byId[p.id]?.quality
+            override fun mini(p: Photo) = Hashing.miniFromFile(byId[p.id]?.thumb)
         }
     }
 

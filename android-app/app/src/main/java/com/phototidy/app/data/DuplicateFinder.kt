@@ -3,9 +3,13 @@ package com.phototidy.app.data
 import android.content.ContentResolver
 import kotlin.math.abs
 
-/** How alike two photos must look to count as "similar". Lower = stricter. */
-enum class Strictness(val label: String, val maxDistance: Int) {
-    STRICT("Strict", 3), NORMAL("Normal", 6), LOOSE("Loose", 10)
+/**
+ * How alike two photos must look to count as "similar". Lower = stricter.
+ * [maxTextDetail] is the closer check for text-heavy pictures (screenshots, chats, documents),
+ * where the overall layout is the same but the words differ.
+ */
+enum class Strictness(val label: String, val maxDistance: Int, val maxTextDetail: Float) {
+    STRICT("Strict", 3, 0.8f), NORMAL("Normal", 6, 1.2f), LOOSE("Loose", 10, 1.6f)
 }
 
 /** Where fingerprints come from: computed from phone files, or already worked out during a Takeout import. */
@@ -13,6 +17,8 @@ interface Fingerprints {
     fun sha(p: Photo): String?
     fun dhash(p: Photo): Long?
     fun quality(p: Photo): Quality? = null
+    /** 64x64 grey copy for the closer check ([Hashing.mini]); null skips that check. */
+    fun mini(p: Photo): ByteArray? = null
     fun done() {}
 }
 
@@ -30,6 +36,17 @@ class DeviceFingerprints(private val resolver: ContentResolver, private val cach
         return e.dHash
     }
     override fun quality(p: Photo): Quality? = cache.get(p).quality
+    override fun mini(p: Photo): ByteArray? {
+        var thumb: android.graphics.Bitmap? = null
+        return try {
+            thumb = resolver.loadThumbnail(p.uri, android.util.Size(Quality.SIZE, Quality.SIZE), null)
+            Hashing.mini(thumb)
+        } catch (e: Exception) {
+            null
+        } finally {
+            thumb?.recycle()
+        }
+    }
     override fun done() = cache.save()
 }
 
@@ -67,8 +84,28 @@ class DuplicateFinder(private val fp: Fingerprints) {
         fun root(x: Int): Int { var r = x; while (parent[r] != r) { parent[r] = parent[parent[r]]; r = parent[r] }; return r }
         fun join(a: Int, b: Int) { val ra = root(a); val rb = root(b); if (ra != rb) parent[rb] = ra }
 
+        // Closer check, done only for pairs that already look alike. Grey copies are worked out once.
+        val minis = HashMap<Long, ByteArray?>()
+        fun mini(p: Photo) = minis.getOrPut(p.id) { fp.mini(p) }
+        fun closeEnough(a: Photo, b: Photo, s: Strictness): Boolean {
+            val ma = mini(a) ?: return true
+            val mb = mini(b) ?: return true
+            val texty = a.source == PhotoSource.SCREENSHOT || b.source == PhotoSource.SCREENSHOT ||
+                Hashing.isTexty(ma) || Hashing.isTexty(mb)
+            // Text-heavy pictures: the words must match too, not just the layout and colours.
+            return !texty || Hashing.detailDifference(ma, mb) <= s.maxTextDetail
+        }
+        val byId = photos.associateBy { it.id }
+
         sha.entries.groupBy({ it.value }, { it.key }).values.filter { it.size > 1 }.forEach { ids ->
-            val first = index.getValue(ids[0]); ids.drop(1).forEach { join(first, index.getValue(it)) }
+            val first = index.getValue(ids[0])
+            // Google Photos picks have no file bytes; their "exact" key is only a look-alike key, so check closely.
+            val lookKey = sha.getValue(ids[0]).startsWith("look:")
+            ids.drop(1).forEach {
+                if (!lookKey || closeEnough(byId.getValue(ids[0]), byId.getValue(it), Strictness.STRICT)) {
+                    join(first, index.getValue(it))
+                }
+            }
         }
 
         val hashed = photos.filter { dhash.containsKey(it.id) }
@@ -79,7 +116,9 @@ class DuplicateFinder(private val fp: Fingerprints) {
             if (a % 200 == 0) progress.update("Grouping look-alikes", a, hashed.size)
             for (b in a + 1 until hashed.size) {
                 if (Hashing.distance(hv[a], hv[b]) <= strictness.maxDistance &&
-                    similarShape(hashed[a], hashed[b])
+                    similarShape(hashed[a], hashed[b]) &&
+                    root(hi[a]) != root(hi[b]) &&
+                    closeEnough(hashed[a], hashed[b], strictness)
                 ) join(hi[a], hi[b])
             }
         }

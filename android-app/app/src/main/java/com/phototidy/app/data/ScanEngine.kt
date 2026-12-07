@@ -87,6 +87,7 @@ object ScanEngine {
             override fun sha(p: Photo) = if (p.id in pickerIds) pf.sha(p) else tf.sha(p)
             override fun dhash(p: Photo) = if (p.id in pickerIds) pf.dhash(p) else tf.dhash(p)
             override fun quality(p: Photo) = if (p.id in pickerIds) pf.quality(p) else tf.quality(p)
+            override fun mini(p: Photo) = if (p.id in pickerIds) pf.mini(p) else tf.mini(p)
         }
         val r = DuplicateFinder(fp).find(photos, f.strictness, f.bestShot) { p, d, t ->
             report(Library.GOOGLE_PHOTOS, p, d, t)
