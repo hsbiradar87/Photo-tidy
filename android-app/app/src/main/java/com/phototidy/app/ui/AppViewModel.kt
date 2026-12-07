@@ -44,7 +44,8 @@ sealed interface Screen {
     data object Duplicates : Screen
     data class Group(val groupId: Long) : Screen
     data class Source(val source: PhotoSource) : Screen
-    data class Viewer(val photo: Photo) : Screen
+    /** Full-size view of [photo]; swiping moves through [list] (the photos of the screen it was opened from). */
+    data class Viewer(val photo: Photo, val list: List<Photo> = listOf(photo)) : Screen
     data object Settings : Screen
     data object Storage : Screen
     data class Suggestions(val kind: Suggestion) : Screen
@@ -211,7 +212,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> Access.NONE
         }
         _state.update { it.copy(access = access) }
+        // Scanned before? Refresh this phone's results on open (fast: fingerprints are cached), so people
+        // don't have to press "Scan" every time they come back.
+        val prefs = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+        if (access != Access.NONE && prefs.getBoolean("deviceScanned", false) &&
+            ScanEngine.results.value[Library.DEVICE] == null && !ScanEngine.progress.value.running && !autoScanned
+        ) {
+            autoScanned = true
+            ScanService.start(ctx, Library.DEVICE, null)
+        }
     }
+    private var autoScanned = false
 
     // ---------- sign-in ----------
     fun signedIn(email: String, name: String?) {
@@ -227,6 +238,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- navigation ----------
     fun open(s: Screen) = _state.update { it.copy(stack = it.stack + s) }
+
+    /** Swiping in the viewer: show another photo of the same list without adding to the back stack. */
+    fun viewerShows(p: Photo) = _state.update { st ->
+        val top = st.screen as? Screen.Viewer ?: return@update st
+        st.copy(stack = st.stack.dropLast(1) + top.copy(photo = p))
+    }
     fun back(): Boolean {
         if (_state.value.stack.size <= 1) return false
         _state.update { it.copy(stack = it.stack.dropLast(1)) }
@@ -278,7 +295,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- scanning (runs in the background service) ----------
-    fun scan() = startScan(Library.DEVICE, null)
+    fun scan() {
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putBoolean("deviceScanned", true).apply()
+        startScan(Library.DEVICE, null)
+    }
 
     /** Google Photos: read the next part of the Takeout export, then group everything read so far. */
     fun scanTakeout(plan: TakeoutPlan) = startScan(Library.GOOGLE_PHOTOS, plan)

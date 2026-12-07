@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 
 package com.phototidy.app.ui
 
@@ -22,6 +22,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
@@ -132,6 +152,8 @@ fun PhotoTidyApp(
             return@MaterialTheme
         }
         val screen = state.screen
+        // Each screen keeps its scroll position, selections and typed text while you look at a photo and come back.
+        val saved = rememberSaveableStateHolder()
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
@@ -156,18 +178,18 @@ fun PhotoTidyApp(
             },
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                when (screen) {
+                saved.SaveableStateProvider(stateKey(screen)) { when (screen) {
                     Screen.Home -> HomeScreen(state, vm, onAskPermission, onPickTakeout, onPickPhotos)
                     Screen.Duplicates -> DuplicatesScreen(state, vm, ask)
                     is Screen.Group -> GroupScreen(state, screen.groupId, vm, ask)
                     is Screen.Source -> SourceScreen(state, screen.source, vm, ask)
-                    is Screen.Viewer -> ViewerScreen(screen.photo, state, vm)
+                    is Screen.Viewer -> ViewerScreen(screen, state, vm)
                     Screen.Settings -> SettingsScreen(state, vm, onSignOut)
                     Screen.Storage -> StorageScreen(state)
                     is Screen.Suggestions -> SuggestionsScreen(state, screen.kind, vm, ask)
                     is Screen.Smart -> SmartScreen(state, screen.album, vm, ask)
                     is Screen.Search -> SearchScreen(state, screen.query, vm)
-                }
+                } }
                 if (state.scanningThis && screen != Screen.Home) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
                 }
@@ -190,12 +212,23 @@ fun PhotoTidyApp(
     }
 }
 
+/** Identifies a screen for remembering its state; the viewer keeps one key while you swipe through its list. */
+private fun stateKey(s: Screen): String = when (s) {
+    is Screen.Viewer -> "viewer:" + s.list.size + ":" + (s.list.firstOrNull()?.id ?: 0)
+    is Screen.Group -> "group:" + s.groupId
+    is Screen.Source -> "source:" + s.source.name
+    is Screen.Suggestions -> "sugg:" + s.kind.name
+    is Screen.Smart -> "smart:" + s.album.name
+    is Screen.Search -> "search:" + s.query
+    else -> s.toString()
+}
+
 private fun titleFor(s: Screen, st: UiState) = when (s) {
     Screen.Home -> "Photo Tidy"
     Screen.Duplicates -> "Duplicates (${st.groups.size} sets)"
     is Screen.Group -> "Compare"
     is Screen.Source -> s.source.label
-    is Screen.Viewer -> s.photo.name
+    is Screen.Viewer -> if (s.list.size > 1) "${s.list.indexOfFirst { it.id == s.photo.id } + 1} of ${s.list.size}" else s.photo.name
     Screen.Settings -> "Settings"
     Screen.Storage -> "Storage overview"
     is Screen.Suggestions -> s.kind.label
@@ -509,13 +542,16 @@ private fun KeepMark(modifier: Modifier) {
 private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (Confirm) -> Unit) {
     val group = state.groups.firstOrNull { it.id == groupId }
     if (group == null) {
+        // Set cleared: go straight back to the list instead of leaving people on an empty page.
+        if (!state.scanning) LaunchedEffect(groupId) { vm.back() }
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (state.scanning) "Updating…" else "This set is sorted out. 🎉")
             if (!state.scanning) Button(onClick = { vm.back() }) { Text("Back to the list") }
         }
         return
     }
-    var keep by remember(groupId) { mutableStateOf(setOf(group.photos[0].id)) }
+    var keep by rememberSaveable(groupId) { mutableStateOf(setOf(group.photos[0].id)) }
+    val haptic = LocalHapticFeedback.current
     val others = group.photos.filter { it.id !in keep }
 
     Column(Modifier.fillMaxSize()) {
@@ -548,11 +584,14 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                 Box {
                     Thumb(
                         p, Modifier.fillMaxWidth().aspectRatio(0.8f).background(Color.Black)
-                            .clickable { vm.open(Screen.Viewer(p)) },
+                            .clickable { vm.open(Screen.Viewer(p, group.photos)) },
                         ContentScale.Fit,
                     )
                     IconButton(
-                        onClick = { keep = if (kept) keep - p.id else keep + p.id },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            keep = if (kept) keep - p.id else keep + p.id
+                        },
                         modifier = Modifier.align(Alignment.TopEnd),
                     ) {
                         Icon(
@@ -659,7 +698,7 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
             }
         }
         items(photos, key = { it.id }) { p ->
-            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
+            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p, photos)) })
         }
     }
     if (!state.isCloud && source == PhotoSource.TO_DELETE && photos.isNotEmpty()) {
@@ -693,9 +732,15 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
 // ---------------------------------------------------------------- Full-size view
 
 @Composable
-private fun ViewerScreen(p: Photo, state: UiState, vm: AppViewModel) {
+private fun ViewerScreen(screen: Screen.Viewer, state: UiState, vm: AppViewModel) {
+    val list = screen.list
+    val pager = rememberPagerState(initialPage = list.indexOfFirst { it.id == screen.photo.id }.coerceAtLeast(0)) { list.size }
+    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { i -> list.getOrNull(i)?.let { vm.viewerShows(it) } } }
+    val p = list.getOrNull(pager.currentPage) ?: screen.photo
     Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Thumb(p, Modifier.weight(1f).fillMaxWidth(), ContentScale.Fit)
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { list[it].id }) { i ->
+            ZoomablePhoto(list[i])
+        }
         Card(Modifier.fillMaxWidth()) {
             PhotoDetails(p, Modifier.padding(12.dp))
             if (p.isVideo && !p.isCloud) {
@@ -705,6 +750,40 @@ private fun ViewerScreen(p: Photo, state: UiState, vm: AppViewModel) {
             if (p.isCloud) CloudActions(p, p.deleteKey in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
             if (state.features.smartAi && !p.isVideo) SmartDetails(p, state, vm)
         }
+    }
+}
+
+/** Pinch or double-tap to zoom; when not zoomed, swipes go to the pager to move between photos. */
+@Composable
+private fun ZoomablePhoto(p: Photo) {
+    var scale by remember(p.id) { mutableFloatStateOf(1f) }
+    var offset by remember(p.id) { mutableStateOf(Offset.Zero) }
+    Box(
+        Modifier.fillMaxSize().clipToBounds()
+            .pointerInput(p.id) {
+                detectTapGestures(onDoubleTap = {
+                    if (scale > 1f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f
+                })
+            }
+            .pointerInput(p.id) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        if (event.changes.size > 1 || scale > 1f) {
+                            scale = (scale * event.calculateZoom()).coerceIn(1f, 5f)
+                            offset = if (scale <= 1f) Offset.Zero else offset + event.calculatePan()
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+    ) {
+        Thumb(
+            p,
+            Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
+            ContentScale.Fit,
+        )
     }
 }
 
@@ -724,7 +803,7 @@ private fun SpaceSavedCard(state: UiState) {
 /** Search by what's in the photo or the words in it, e.g. "dog", "receipt", "passport". */
 @Composable
 private fun SearchBox(vm: AppViewModel) {
-    var q by remember { mutableStateOf("") }
+    var q by rememberSaveable { mutableStateOf("") }
     OutlinedTextField(
         value = q,
         onValueChange = { q = it },
@@ -757,7 +836,7 @@ private fun SearchScreen(state: UiState, query: String, vm: AppViewModel) {
             )
         }
         items(photos, key = { it.id }) { p ->
-            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
+            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p, photos)) })
         }
     }
 }
@@ -833,7 +912,7 @@ private fun SmartScreen(state: UiState, album: SmartAlbum, vm: AppViewModel, ask
                 }
             }
             items(photos, key = { it.id }) { p ->
-                Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
+                Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p, photos)) })
             }
         }
         if (!state.isCloud && notMoved.isNotEmpty()) {
@@ -869,15 +948,15 @@ private enum class PassMode(val label: String) { BATCH("Newest first, in batches
 @Composable
 private fun TakeoutPanel(state: UiState, vm: AppViewModel, onPickTakeout: () -> Unit) {
     val uri = LocalUriHandler.current
-    var mode by remember { mutableStateOf(PassMode.BATCH) }
-    var batch by remember { mutableStateOf(2000) }
+    var mode by rememberSaveable { mutableStateOf(PassMode.BATCH) }
+    var batch by rememberSaveable { mutableStateOf(2000) }
     val thisYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
-    var fromYear by remember { mutableStateOf(thisYear) }
-    var fromMonth by remember { mutableStateOf(1) }
-    var toYear by remember { mutableStateOf(thisYear) }
-    var toMonth by remember { mutableStateOf(12) }
+    var fromYear by rememberSaveable { mutableStateOf(thisYear) }
+    var fromMonth by rememberSaveable { mutableStateOf(1) }
+    var toYear by rememberSaveable { mutableStateOf(thisYear) }
+    var toMonth by rememberSaveable { mutableStateOf(12) }
 
-    var open by remember { mutableStateOf(state.takeoutRead > 0 || state.takeoutFiles.isNotEmpty()) }
+    var open by rememberSaveable { mutableStateOf(state.takeoutRead > 0 || state.takeoutFiles.isNotEmpty()) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
@@ -1010,7 +1089,8 @@ private fun Thumb(p: Photo, modifier: Modifier, scale: ContentScale = ContentSca
 @Composable
 private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel, ask: (Confirm) -> Unit) {
     val photos = state.suggestions[kind].orEmpty()
-    var selected by remember(kind) { mutableStateOf(setOf<Long>()) }
+    var selected by rememberSaveable(kind) { mutableStateOf(setOf<Long>()) }
+    val haptic = LocalHapticFeedback.current
     val chosen = photos.filter { it.id in selected }
     Column(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
@@ -1023,7 +1103,7 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(kind.description, style = MaterialTheme.typography.bodySmall)
-                Text("${photos.size} photos · ${bytes(photos.sumOf { it.size })}. Tap photos to select, ⤢ to view.")
+                Text("${photos.size} photos · ${bytes(photos.sumOf { it.size })}. Tap photos to select; press and hold (or ⤢) to view.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { selected = photos.map { it.id }.toSet() }) { Text("Select all") }
                     TextButton(onClick = { selected = emptySet() }, enabled = selected.isNotEmpty()) { Text("Clear") }
@@ -1041,7 +1121,10 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
             Box(
                 Modifier.aspectRatio(1f)
                     .border(if (on) 3.dp else 0.dp, if (on) Danger else Color.Transparent)
-                    .clickable { selected = if (on) selected - p.id else selected + p.id },
+                    .combinedClickable(
+                        onClick = { selected = if (on) selected - p.id else selected + p.id },
+                        onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); vm.open(Screen.Viewer(p, photos)) },
+                    ),
             ) {
                 Thumb(p, Modifier.fillMaxSize())
                 if (on) Icon(
@@ -1051,7 +1134,7 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
                 Text(
                     "⤢", color = Color.White,
                     modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000))
-                        .clickable { vm.open(Screen.Viewer(p)) }.padding(horizontal = 8.dp, vertical = 2.dp),
+                        .clickable { vm.open(Screen.Viewer(p, photos)) }.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
         }
