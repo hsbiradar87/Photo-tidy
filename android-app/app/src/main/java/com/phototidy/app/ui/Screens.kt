@@ -41,6 +41,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -392,7 +393,13 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
                         "Google doesn't let apps delete from Google Photos, so open each extra there and delete it, then tick it here. $done of ${extras.size} done.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(state.groups, key = { it.id }) { g -> GroupRow(g, state.cloudDeleted) { vm.open(Screen.Group(g.id)) } }
+        }
+        if (extras.isNotEmpty() && !state.isCloud) ActionBar("${extras.size} extra photos · ${bytes(extras.sumOf { it.size })}") {
                     OutlinedButton(onClick = {
                         ask(Confirm(
                             "Move ${extras.size} extra photos to \"To delete\"?",
@@ -411,11 +418,6 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
                         border = BorderStroke(1.dp, Danger),
                     ) { Text("Delete all extras") }
-                }
-            }
-        }
-        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(state.groups, key = { it.id }) { g -> GroupRow(g, state.cloudDeleted) { vm.open(Screen.Group(g.id)) } }
         }
     }
 }
@@ -482,7 +484,9 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
     var keep by remember(groupId) { mutableStateOf(setOf(group.photos[0].id)) }
     val others = group.photos.filter { it.id !in keep }
 
+    Column(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
+        modifier = Modifier.weight(1f),
         columns = GridCells.Fixed(2),
         contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -498,26 +502,7 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                 if (state.isCloud) Text(
                     "For each photo you don't keep: tap \"Open in Google Photos\", delete it there, then tick \"Deleted\".",
                     style = MaterialTheme.typography.bodySmall,
-                ) else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = others.isNotEmpty(), onClick = {
-                        ask(Confirm(
-                            "Move ${others.size} photo(s) to \"To delete\"?",
-                            "They go to Pictures/To delete to delete later. Android will ask you to allow this.",
-                            "Move", false,
-                        ) { vm.moveTo(others, PhotoSource.TO_DELETE_PATH) })
-                    }) { Text("Move others to \"To delete\"") }
-                    Button(
-                        enabled = others.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Danger),
-                        onClick = {
-                            ask(Confirm(
-                                "Delete ${others.size} photo(s)?",
-                                "They go to the phone's trash (restorable for about 30 days). Android will ask you to confirm.",
-                                "Delete", true,
-                            ) { vm.trash(others) })
-                        },
-                    ) { Text("Delete others") }
-                }
+                )
             }
         }
         items(group.photos, key = { it.id }) { p ->
@@ -547,6 +532,27 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
                 if (p.isCloud && !kept) CloudActions(p, p.deleteKey in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
             }
         }
+    }
+    if (!state.isCloud) ActionBar("Keeping ${keep.size} · ${others.size} to remove") {
+                    OutlinedButton(enabled = others.isNotEmpty(), onClick = {
+                        ask(Confirm(
+                            "Move ${others.size} photo(s) to \"To delete\"?",
+                            "They go to Pictures/To delete to delete later. Android will ask you to allow this.",
+                            "Move", false,
+                        ) { vm.moveTo(others, PhotoSource.TO_DELETE_PATH) })
+                    }) { Text("Move others to \"To delete\"") }
+                    Button(
+                        enabled = others.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Danger),
+                        onClick = {
+                            ask(Confirm(
+                                "Delete ${others.size} photo(s)?",
+                                "They go to the phone's trash (restorable for about 30 days). Android will ask you to confirm.",
+                                "Delete", true,
+                            ) { vm.trash(others) })
+                        },
+                    ) { Text("Delete others") }
+    }
     }
 }
 
@@ -587,7 +593,9 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
     val target = source.sortedRelativePath
     val notSorted = photos.filterNot { it.relativePath.equals(target, ignoreCase = true) }
 
+    Column(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
+        modifier = Modifier.weight(1f),
         columns = GridCells.Adaptive(100.dp),
         contentPadding = PaddingValues(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -606,6 +614,22 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
                         "These are the photos you parked for deleting. Check them, then delete them all at once.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                } else if (notSorted.isEmpty()) {
+                    Text("All of these are already in the folder ${target.trimEnd('/')}.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text(
+                        "Sorting moves them into the folder ${target.trimEnd('/')}. It shows up as its own album in your gallery and in Google Photos under \"Photos on device\".",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+        items(photos, key = { it.id }) { p ->
+            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
+        }
+    }
+    if (!state.isCloud && source == PhotoSource.TO_DELETE && photos.isNotEmpty()) {
+        ActionBar("${photos.size} photos · ${bytes(photos.sumOf { it.size })}") {
                     Button(
                         enabled = photos.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(containerColor = Danger),
@@ -617,13 +641,9 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
                             ) { vm.trash(photos) })
                         },
                     ) { Text("Delete all") }
-                } else if (notSorted.isEmpty()) {
-                    Text("All of these are already in the folder ${target.trimEnd('/')}.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Text(
-                        "Sorting moves them into the folder ${target.trimEnd('/')}. It shows up as its own album in your gallery and in Google Photos under \"Photos on device\".",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+        }
+    } else if (!state.isCloud && source != PhotoSource.TO_DELETE && notSorted.isNotEmpty()) {
+        ActionBar("${notSorted.size} not sorted yet") {
                     Button(onClick = {
                         ask(Confirm(
                             "Move ${notSorted.size} photos to ${target.trimEnd('/')}?",
@@ -631,12 +651,8 @@ private fun SourceScreen(state: UiState, source: PhotoSource, vm: AppViewModel, 
                             "Move", false,
                         ) { vm.moveTo(notSorted, target) })
                     }) { Text("Sort into \"${source.folderName}\" folder") }
-                }
-            }
         }
-        items(photos, key = { it.id }) { p ->
-            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
-        }
+    }
     }
 }
 
@@ -819,7 +835,9 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
     val photos = state.suggestions[kind].orEmpty()
     var selected by remember(kind) { mutableStateOf(setOf<Long>()) }
     val chosen = photos.filter { it.id in selected }
+    Column(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
+        modifier = Modifier.weight(1f),
         columns = GridCells.Adaptive(110.dp),
         contentPadding = PaddingValues(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -838,25 +856,6 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
                         "Open a photo (⤢) to delete it in Google Photos, then tick \"Deleted\".",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = chosen.isNotEmpty(), onClick = {
-                        ask(Confirm(
-                            "Move ${chosen.size} photo(s) to \"To delete\"?",
-                            "They go to Pictures/To delete to delete later. Android will ask you to allow this.",
-                            "Move", false,
-                        ) { vm.moveTo(chosen, PhotoSource.TO_DELETE_PATH); selected = emptySet() })
-                    }) { Text("Move to \"To delete\"") }
-                    Button(
-                        enabled = chosen.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Danger),
-                        onClick = {
-                            ask(Confirm(
-                                "Delete ${chosen.size} photo(s)?",
-                                "This frees about ${bytes(chosen.sumOf { it.size })}. They go to the phone's trash (restorable for about 30 days). Android will ask you to confirm.",
-                                "Delete", true,
-                            ) { vm.trash(chosen); selected = emptySet() })
-                        },
-                    ) { Text("Delete selected") }
                 }
             }
         }
@@ -879,6 +878,27 @@ private fun SuggestionsScreen(state: UiState, kind: Suggestion, vm: AppViewModel
                 )
             }
         }
+    }
+    if (!state.isCloud) ActionBar(if (chosen.isEmpty()) "Tap photos to select" else "${chosen.size} selected · ${bytes(chosen.sumOf { it.size })}") {
+                    OutlinedButton(enabled = chosen.isNotEmpty(), onClick = {
+                        ask(Confirm(
+                            "Move ${chosen.size} photo(s) to \"To delete\"?",
+                            "They go to Pictures/To delete to delete later. Android will ask you to allow this.",
+                            "Move", false,
+                        ) { vm.moveTo(chosen, PhotoSource.TO_DELETE_PATH); selected = emptySet() })
+                    }) { Text("Move to \"To delete\"") }
+                    Button(
+                        enabled = chosen.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Danger),
+                        onClick = {
+                            ask(Confirm(
+                                "Delete ${chosen.size} photo(s)?",
+                                "This frees about ${bytes(chosen.sumOf { it.size })}. They go to the phone's trash (restorable for about 30 days). Android will ask you to confirm.",
+                                "Delete", true,
+                            ) { vm.trash(chosen); selected = emptySet() })
+                        },
+                    ) { Text("Delete selected") }
+    }
     }
 }
 
@@ -1068,6 +1088,18 @@ private fun PickerPanel(state: UiState, vm: AppViewModel, onPickPhotos: () -> Un
             if (state.pickedCount > 0 && !state.scanning) {
                 TextButton(onClick = { vm.forgetPicked() }) { Text("Forget picked photos") }
             }
+        }
+    }
+}
+
+/** Bar pinned to the bottom of the screen, so the actions stay in reach while scrolling. */
+@Composable
+private fun ActionBar(summary: String, buttons: @Composable () -> Unit) {
+    Surface(shadowElevation = 8.dp, color = Color.White, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(summary, style = MaterialTheme.typography.labelMedium, color = Color(0xFF555555))
+            Spacer(Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
         }
     }
 }
