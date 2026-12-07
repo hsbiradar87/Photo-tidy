@@ -8,8 +8,8 @@ import kotlin.math.abs
  * [maxTextDetail] is the closer check for text-heavy pictures (screenshots, chats, documents),
  * where the overall layout is the same but the words differ.
  */
-enum class Strictness(val label: String, val maxDistance: Int, val maxTextDetail: Float) {
-    STRICT("Strict", 3, 0.8f), NORMAL("Normal", 6, 1.2f), LOOSE("Loose", 10, 1.6f)
+enum class Strictness(val label: String, val maxDistance: Int, val maxTextDetail: Float, val minTextOverlap: Float) {
+    STRICT("Strict", 3, 0.8f, 0.9f), NORMAL("Normal", 6, 1.2f, 0.8f), LOOSE("Loose", 10, 1.6f, 0.7f)
 }
 
 /** Where fingerprints come from: computed from phone files, or already worked out during a Takeout import. */
@@ -50,7 +50,11 @@ class DeviceFingerprints(private val resolver: ContentResolver, private val cach
     override fun done() = cache.save()
 }
 
-class DuplicateFinder(private val fp: Fingerprints) {
+/**
+ * [readText], when given (smart features on), reads the words in text-heavy pictures so that two
+ * screenshots or documents only count as copies when their words match too.
+ */
+class DuplicateFinder(private val fp: Fingerprints, private val readText: ((Photo) -> Set<String>?)? = null) {
     fun interface Progress { fun update(phase: String, done: Int, total: Int) }
 
     fun find(all: List<Photo>, strictness: Strictness, bestShot: Boolean, progress: Progress): FindResult {
@@ -92,8 +96,15 @@ class DuplicateFinder(private val fp: Fingerprints) {
             val mb = mini(b) ?: return true
             val texty = a.source == PhotoSource.SCREENSHOT || b.source == PhotoSource.SCREENSHOT ||
                 Hashing.isTexty(ma) || Hashing.isTexty(mb)
-            // Text-heavy pictures: the words must match too, not just the layout and colours.
-            return !texty || Hashing.detailDifference(ma, mb) <= s.maxTextDetail
+            if (!texty) return true
+            // Text-heavy pictures: the fine detail must match too, not just the layout and colours...
+            if (Hashing.detailDifference(ma, mb) > s.maxTextDetail) return false
+            // ...and, with smart features on, the words themselves.
+            val r = readText ?: return true
+            val wa = r(a) ?: return true
+            val wb = r(b) ?: return true
+            if (wa.size < 5 && wb.size < 5) return true
+            return SmartAi.overlap(wa, wb) >= s.minTextOverlap
         }
         val byId = photos.associateBy { it.id }
 

@@ -15,7 +15,13 @@ data class ScanProgress(
     val total: Int = 0,
 )
 
-data class LibraryResult(val photos: List<Photo>, val groups: List<DuplicateGroup>, val quality: Map<Long, Quality> = emptyMap())
+data class LibraryResult(
+    val photos: List<Photo>,
+    val groups: List<DuplicateGroup>,
+    val quality: Map<Long, Quality> = emptyMap(),
+    /** What on-phone AI saw in each photo (empty when smart features are off). */
+    val smart: Map<Long, SmartInfo> = emptyMap(),
+)
 
 /**
  * Does the actual scanning. Lives outside any screen so a scan keeps going in the background
@@ -42,10 +48,19 @@ object ScanEngine {
         val cache = HashCache(File(ctx.filesDir, "hashes.bin")).apply { load() }
         val photos = MediaScanner.loadPhotos(resolver) + (if (f.videos) MediaScanner.loadVideos(resolver) else emptyList())
         cache.retainOnly(photos.map { it.id }.toSet())
-        val r = DuplicateFinder(DeviceFingerprints(resolver, cache)).find(photos, f.strictness, f.bestShot) { p, d, t ->
-            report(Library.DEVICE, p, d, t)
+        val reader = if (f.smartAi) SmartAi.TextReader(ctx) else null
+        val r = try {
+            DuplicateFinder(DeviceFingerprints(resolver, cache), reader).find(photos, f.strictness, f.bestShot) { p, d, t ->
+                report(Library.DEVICE, p, d, t)
+            }
+        } finally {
+            reader?.close()
         }
         publish(Library.DEVICE, LibraryResult(photos, r.groups, r.quality))
+        if (f.smartAi) {
+            val smart = SmartAi.classify(ctx, photos, File(ctx.filesDir, "smart_device.bin")) { p, d, t -> report(Library.DEVICE, p, d, t) }
+            publish(Library.DEVICE, LibraryResult(photos, r.groups, r.quality, smart))
+        }
         "Checked ${photos.size} ${if (f.videos) "photos and videos" else "photos"} on this phone."
     }
 
@@ -89,10 +104,19 @@ object ScanEngine {
             override fun quality(p: Photo) = if (p.id in pickerIds) pf.quality(p) else tf.quality(p)
             override fun mini(p: Photo) = if (p.id in pickerIds) pf.mini(p) else tf.mini(p)
         }
-        val r = DuplicateFinder(fp).find(photos, f.strictness, f.bestShot) { p, d, t ->
-            report(Library.GOOGLE_PHOTOS, p, d, t)
+        val reader = if (f.smartAi) SmartAi.TextReader(ctx) else null
+        val r = try {
+            DuplicateFinder(fp, reader).find(photos, f.strictness, f.bestShot) { p, d, t ->
+                report(Library.GOOGLE_PHOTOS, p, d, t)
+            }
+        } finally {
+            reader?.close()
         }
         publish(Library.GOOGLE_PHOTOS, LibraryResult(photos, r.groups, r.quality))
+        if (f.smartAi) {
+            val smart = SmartAi.classify(ctx, photos, File(ctx.filesDir, "smart_cloud.bin")) { p, d, t -> report(Library.GOOGLE_PHOTOS, p, d, t) }
+            publish(Library.GOOGLE_PHOTOS, LibraryResult(photos, r.groups, r.quality, smart))
+        }
     }
 
     private fun publish(lib: Library, r: LibraryResult) = _results.update { it + (lib to r) }

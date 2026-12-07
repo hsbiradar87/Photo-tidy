@@ -29,6 +29,9 @@ see <a href="support.html">Support</a>.</p>
 <tr><td>Google Takeout files you choose</td>
 <td>To find duplicates in your Google Photos library. You pick the files with Android's file picker.</td>
 <td>Read on your device. Small previews and fingerprints are kept in the app's private storage.</td></tr>
+<tr><td>Smart features (on-phone AI; can be switched off in Settings)</td>
+<td>To sort photos into smart albums (people, pets, food, nature, documents), to read the words in screenshots and documents so different ones aren't called duplicates, and, on phones that have Gemini Nano, to describe a photo when you ask. This uses Google ML Kit and Android's AICore, which run on your phone.</td>
+<td>Photos and the text read from them stay on your phone. ML Kit sends Google technical usage data, such as device model, app version, speed and error codes, but not your photos. Gemini Nano is downloaded once by Android's AICore when you ask for it.</td></tr>
 <tr><td>Notifications</td><td>To show scan progress and the optional weekly "you could free space" message.</td><td>On your device only.</td></tr>
 <tr><td>Permission to move or delete selected photos (Android's own confirmation dialog)</td>
 <td>Only when you choose to move photos into an album or delete duplicates.</td>
@@ -42,8 +45,9 @@ They are deleted when you clear the app's storage or uninstall the app.</p>
 
 <h2>What we do not do</h2>
 <ul>
-<li>We do not collect, transmit or sell personal data. The app has no servers of its own; its only network connections are to Google, for sign-in and for photos you pick from Google Photos.</li>
-<li>No advertising, analytics, crash reporting or tracking SDKs.</li>
+<li>We do not collect, transmit or sell personal data. The app has no servers of its own; its only network connections are to Google, for sign-in, for photos you pick from Google Photos, and for the technical usage data that Google ML Kit sends (see <a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's ML Kit data disclosure</a>).</li>
+<li>No advertising, analytics, crash reporting or tracking SDKs of our own.</li>
+<li>Your photos are never uploaded for AI processing. All smart features run on your phone.</li>
 <li>No access to your whole Google Photos library: only photos you pick in Google's picker, or Takeout files you choose.</li>
 </ul>
 

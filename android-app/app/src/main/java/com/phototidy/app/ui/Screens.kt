@@ -82,6 +82,8 @@ import com.phototidy.app.data.DuplicateKind
 import com.phototidy.app.data.Photo
 import com.phototidy.app.data.TakeoutPlan
 import com.phototidy.app.data.Library
+import com.phototidy.app.data.Nano
+import com.phototidy.app.data.SmartAlbum
 import com.phototidy.app.data.Features
 import com.phototidy.app.data.PhotoSource
 import com.phototidy.app.data.Strictness
@@ -158,6 +160,7 @@ fun PhotoTidyApp(
                     Screen.Settings -> SettingsScreen(state, vm, onSignOut)
                     Screen.Storage -> StorageScreen(state)
                     is Screen.Suggestions -> SuggestionsScreen(state, screen.kind, vm, ask)
+                    is Screen.Smart -> SmartScreen(state, screen.album, vm, ask)
                 }
                 if (state.scanningThis && screen != Screen.Home) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
@@ -190,6 +193,7 @@ private fun titleFor(s: Screen, st: UiState) = when (s) {
     Screen.Settings -> "Settings"
     Screen.Storage -> "Storage overview"
     is Screen.Suggestions -> s.kind.label
+    is Screen.Smart -> s.album.label
 }
 
 // ---------------------------------------------------------------- Home
@@ -219,6 +223,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                 }
             }
         }
+        if (state.features.smartAi) item { SmartNotice(state, vm) }
         if (state.scanning && !state.scanningThis) {
             item {
                 Text(
@@ -317,6 +322,23 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(kind.label, fontWeight = FontWeight.SemiBold)
+                                Text("${list.size} photos · ${bytes(list.sumOf { it.size })}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("→", color = Green)
+                        }
+                    }
+                }
+            }
+            val albums = state.smartAlbums
+            if (albums.isNotEmpty()) {
+                item { Text("Smart albums", style = MaterialTheme.typography.titleMedium) }
+                items(albums.entries.toList(), key = { "a_" + it.key.name }) { (album, list) ->
+                    Card(Modifier.fillMaxWidth().clickable { vm.open(Screen.Smart(album)) }) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Thumb(list.first(), Modifier.size(56.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(album.label, fontWeight = FontWeight.SemiBold)
                                 Text("${list.size} photos · ${bytes(list.sumOf { it.size })}", style = MaterialTheme.typography.bodySmall)
                             }
                             Text("→", color = Green)
@@ -669,6 +691,95 @@ private fun ViewerScreen(p: Photo, state: UiState, vm: AppViewModel) {
                 TextButton(onClick = { uri.openUri(p.uri.toString()) }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("▶ Play video") }
             }
             if (p.isCloud) CloudActions(p, p.deleteKey in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
+            if (state.features.smartAi && !p.isVideo) SmartDetails(p, state, vm)
+        }
+    }
+}
+
+/** What on-phone AI saw in the photo, and a Gemini Nano description where the phone supports it. */
+@Composable
+private fun SmartDetails(p: Photo, state: UiState, vm: AppViewModel) {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        state.result?.smart?.get(p.id)?.let { info ->
+            if (info.labels.isNotEmpty()) Text("Looks like: " + info.labels.joinToString(", "), style = MaterialTheme.typography.bodySmall)
+        }
+        val desc = state.descriptions[p.id]
+        when {
+            desc != null -> Text("✨ $desc", style = MaterialTheme.typography.bodyMedium)
+            state.describing == p.id -> Text("✨ Gemini Nano is looking at this photo…", style = MaterialTheme.typography.bodySmall)
+            state.nano == Nano.Status.READY ->
+                TextButton(onClick = { vm.describe(p) }, enabled = state.describing == null) { Text("✨ Describe this photo (Gemini Nano)") }
+            state.nano == Nano.Status.DOWNLOADABLE ->
+                TextButton(onClick = { vm.downloadNano() }) { Text("✨ Get Gemini Nano to describe photos (one-time download)") }
+            state.nano == Nano.Status.DOWNLOADING ->
+                Text("Gemini Nano is downloading…", style = MaterialTheme.typography.bodySmall)
+            else -> {}
+        }
+    }
+}
+
+/** Tells people smart features are on and that they run only on the phone. */
+@Composable
+private fun SmartNotice(state: UiState, vm: AppViewModel) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("✨ Smart features on: AI runs on this phone", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Photos are sorted into smart albums and text is read on your phone by Google ML Kit. Your photos never leave your phone.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            val nanoText = when (state.nano) {
+                Nano.Status.READY -> "Gemini Nano: ready. Open a photo to have it described."
+                Nano.Status.DOWNLOADABLE -> "Gemini Nano: your phone supports it; it needs a one-time download."
+                Nano.Status.DOWNLOADING -> "Gemini Nano: downloading…"
+                Nano.Status.CHECKING -> "Gemini Nano: checking…"
+                Nano.Status.UNAVAILABLE -> "Gemini Nano isn't available on this phone, so basic on-phone AI is used."
+            }
+            Text(nanoText, style = MaterialTheme.typography.bodySmall)
+            if (state.nano == Nano.Status.DOWNLOADABLE) TextButton(onClick = { vm.downloadNano() }) { Text("Download Gemini Nano") }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- One smart album
+
+@Composable
+private fun SmartScreen(state: UiState, album: SmartAlbum, vm: AppViewModel, ask: (Confirm) -> Unit) {
+    val photos = state.smartAlbums[album].orEmpty()
+    val target = album.relativePath
+    val notMoved = photos.filterNot { it.relativePath.equals(target, ignoreCase = true) }
+    Column(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            modifier = Modifier.weight(1f),
+            columns = GridCells.Adaptive(100.dp),
+            contentPadding = PaddingValues(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${photos.size} photos · ${bytes(photos.sumOf { it.size })}")
+                    Text(
+                        if (state.isCloud) "Sorted by on-phone AI from the Google Photos copies read so far. Tap a photo to see it."
+                        else "Sorted by on-phone AI. Moving them puts them in the folder ${target.trimEnd('/')}, which shows up as its own album.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            items(photos, key = { it.id }) { p ->
+                Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
+            }
+        }
+        if (!state.isCloud && notMoved.isNotEmpty()) {
+            ActionBar("${notMoved.size} not in the album folder yet") {
+                Button(onClick = {
+                    ask(Confirm(
+                        "Move ${notMoved.size} photos to ${target.trimEnd('/')}?",
+                        "Nothing is deleted; the photos just change folder. Android will ask you to allow this.",
+                        "Move", false,
+                    ) { vm.moveTo(notMoved, target) })
+                }) { Text("Move into \"${album.folderName}\" album") }
+            }
         }
     }
 }
@@ -973,6 +1084,14 @@ private fun SettingsScreen(state: UiState, vm: AppViewModel, onSignOut: () -> Un
             item { SettingSwitch("  WhatsApp forwards and memes", "Images received on WhatsApp.", f.whatsappForwards) { v -> set { it.copy(whatsappForwards = v) } } }
         }
         item { HorizontalDivider() }
+        item {
+            SettingSwitch(
+                "Smart features (on-phone AI)",
+                "Smart albums, reading text so different screenshots aren't called copies, and Gemini Nano photo descriptions " +
+                    "on phones that have it. Runs only on this phone with Google ML Kit; your photos are never uploaded.",
+                f.smartAi,
+            ) { v -> set { it.copy(smartAi = v) } }
+        }
         item {
             SettingSwitch("Best shot from bursts", "In look-alike sets, suggest keeping the sharpest photo instead of the biggest.", f.bestShot) { v -> set { it.copy(bestShot = v) } }
         }

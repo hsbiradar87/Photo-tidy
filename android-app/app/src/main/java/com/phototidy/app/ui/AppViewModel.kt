@@ -25,6 +25,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.phototidy.app.data.DuplicateGroup
 import com.phototidy.app.data.MediaActions
+import com.phototidy.app.data.Nano
+import com.phototidy.app.data.SmartAlbum
 import com.phototidy.app.data.Photo
 import com.phototidy.app.data.PhotoSource
 import com.phototidy.app.data.Strictness
@@ -44,6 +46,7 @@ sealed interface Screen {
     data object Settings : Screen
     data object Storage : Screen
     data class Suggestions(val kind: Suggestion) : Screen
+    data class Smart(val album: SmartAlbum) : Screen
 }
 
 /** Groups of photos the app suggests clearing (each can be switched off in Settings). */
@@ -75,6 +78,11 @@ data class UiState(
     val signInSkipped: Boolean = false,
     val signInError: String? = null,
     val stack: List<Screen> = listOf(Screen.Home),
+    /** Gemini Nano on this phone (only checked while smart features are on). */
+    val nano: Nano.Status = Nano.Status.CHECKING,
+    /** Photo descriptions written by Gemini Nano, by photo id. */
+    val descriptions: Map<Long, String> = emptyMap(),
+    val describing: Long? = null,
 ) {
     val screen: Screen get() = stack.last()
     val isCloud: Boolean get() = library == Library.GOOGLE_PHOTOS
@@ -86,6 +94,14 @@ data class UiState(
     val groups: List<DuplicateGroup> get() = result?.groups.orEmpty()
     val bySource: Map<PhotoSource, List<Photo>> get() = photos.groupBy { it.source }
     val strictness: Strictness get() = features.strictness
+
+    /** Smart albums (People, Pets, Food, Nature, Documents) from on-phone AI; empty when switched off. */
+    val smartAlbums: Map<SmartAlbum, List<Photo>> get() {
+        val r = result ?: return emptyMap()
+        if (!features.smartAi || r.smart.isEmpty()) return emptyMap()
+        val out = r.photos.mapNotNull { p -> r.smart[p.id]?.album?.let { it to p } }.groupBy({ it.first }, { it.second })
+        return SmartAlbum.entries.mapNotNull { a -> out[a]?.let { a to it } }.toMap()
+    }
 
     /** Suggested photos to clear, by kind; only kinds switched on in Settings. */
     val suggestions: Map<Suggestion, List<Photo>> get() {
@@ -159,6 +175,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        if (_state.value.features.smartAi) checkNano()
         // Show what was read from Google Photos before, without asking again.
         if (ScanEngine.results.value[Library.GOOGLE_PHOTOS] == null && !ScanEngine.progress.value.running) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -207,6 +224,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         FeatureStore.save(ctx, new)
         _state.update { it.copy(features = new) }
         if (new.weeklyScan != old.weeklyScan) WeeklyScanWorker.schedule(ctx, new.weeklyScan)
+        if (new.smartAi && !old.smartAi) checkNano()
+    }
+
+    // ---------- Gemini Nano (on-phone) ----------
+    fun checkNano() {
+        viewModelScope.launch {
+            val s = withContext(Dispatchers.IO) { Nano.status(ctx) }
+            _state.update { it.copy(nano = s) }
+        }
+    }
+
+    fun downloadNano() {
+        _state.update { it.copy(nano = Nano.Status.DOWNLOADING) }
+        Nano.download(ctx) { ok ->
+            if (ok) checkNano()
+            else _state.update { it.copy(nano = Nano.Status.DOWNLOADABLE, message = "Gemini Nano couldn't be downloaded. Try again on Wi-Fi.") }
+        }
+    }
+
+    fun describe(p: Photo) {
+        if (_state.value.describing != null) return
+        _state.update { it.copy(describing = p.id) }
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { Nano.describe(ctx, p) }.getOrNull() }
+            _state.update {
+                if (text.isNullOrBlank()) it.copy(describing = null, message = "Gemini Nano couldn't describe this photo.")
+                else it.copy(describing = null, descriptions = it.descriptions + (p.id to text.trim()))
+            }
+        }
     }
     fun setLibrary(l: Library) {
         ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("library", l.name).apply()

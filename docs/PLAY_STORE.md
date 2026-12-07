@@ -45,7 +45,10 @@ Done. From now on:
   and sorting by source needs to compare every photo, which the system photo picker cannot do.
   Google decides case by case; gallery-style apps that manage all photos are allowed.
   [Policy details](https://support.google.com/googleplay/android-developer/answer/14115180)
-- **Data safety**: the app collects and shares no data; photos never leave the phone.
+- **Data safety**: photos never leave the phone and the app has no servers. Google ML Kit (on-phone AI) sends Google
+  technical data: device model, app version, performance and error codes, encrypted in transit, not shared with third parties.
+  Declare it as "App info and performance → Diagnostics", collected, not shared, not optional while smart features are on.
+  See [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
 - **Privacy policy URL**: `https://hsbiradar87.github.io/Photo-tidy/privacy.html` (also linked inside the app).
 - **Other links Play asks for**: website `https://hsbiradar87.github.io/Photo-tidy/`, terms `https://hsbiradar87.github.io/Photo-tidy/terms.html`,
   support `https://hsbiradar87.github.io/Photo-tidy/support.html`, data deletion `https://hsbiradar87.github.io/Photo-tidy/data-deletion.html`.
