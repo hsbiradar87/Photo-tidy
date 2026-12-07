@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -38,6 +39,7 @@ import com.phototidy.app.ui.PhotoTidyApp
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
+    private var lastBack = 0L
 
     private val systemDialog = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         vm.onSystemResult(it.resultCode == Activity.RESULT_OK)
@@ -78,7 +80,18 @@ class MainActivity : ComponentActivity() {
                     systemDialog.launch(IntentSenderRequest.Builder(r.intent.intentSender).build())
                 }
             }
-            BackHandler(enabled = vm.state.collectAsStateWithLifecycle().value.stack.size > 1) { vm.back() }
+            // Back goes up a screen; on the home screen, press back twice to leave the app.
+            BackHandler(enabled = true) {
+                if (!vm.back()) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBack < 2000) {
+                        finish()
+                    } else {
+                        lastBack = now
+                        Toast.makeText(this@MainActivity, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             PhotoTidyApp(
                 vm,
                 onAskPermission = ::askPermission,
