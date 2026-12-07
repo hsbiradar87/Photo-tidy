@@ -14,6 +14,9 @@ checked from a Takeout export, with deleting done in Google Photos itself.
 
 Nothing in either tool deletes anything without you confirming it.
 
+## Start here
+**Your to-do list:** [docs/MANUAL_STEPS.md](docs/MANUAL_STEPS.md). All links: [docs/LINKS.md](docs/LINKS.md). Every doc, logo and image: [docs/](docs/).
+
 ## Website
 https://hsbiradar87.github.io/Photo-tidy/ (privacy policy, terms, support, data deletion). Source in [`site/`](site/), published automatically.
 
