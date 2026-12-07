@@ -21,6 +21,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -161,6 +166,7 @@ fun PhotoTidyApp(
                     Screen.Storage -> StorageScreen(state)
                     is Screen.Suggestions -> SuggestionsScreen(state, screen.kind, vm, ask)
                     is Screen.Smart -> SmartScreen(state, screen.album, vm, ask)
+                    is Screen.Search -> SearchScreen(state, screen.query, vm)
                 }
                 if (state.scanningThis && screen != Screen.Home) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
@@ -194,14 +200,17 @@ private fun titleFor(s: Screen, st: UiState) = when (s) {
     Screen.Storage -> "Storage overview"
     is Screen.Suggestions -> s.kind.label
     is Screen.Smart -> s.album.label
+    is Screen.Search -> "\u201c${s.query}\u201d"
 }
 
 // ---------------------------------------------------------------- Home
 
 @Composable
 private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> Unit, onPickTakeout: () -> Unit, onPickPhotos: () -> Unit) {
+    // On tablets and unfolded foldables keep the list readable instead of stretching it edge to edge.
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.widthIn(max = 720.dp).fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -223,6 +232,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                 }
             }
         }
+        if (state.stats.freedBytes > 0) item { SpaceSavedCard(state) }
         if (state.features.smartAi) item { SmartNotice(state, vm) }
         if (state.scanning && !state.scanningThis) {
             item {
@@ -330,6 +340,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                 }
             }
             val albums = state.smartAlbums
+            if (state.features.smartAi && state.result?.smart?.isNotEmpty() == true) item { SearchBox(vm) }
             if (albums.isNotEmpty()) {
                 item { Text("Smart albums", style = MaterialTheme.typography.titleMedium) }
                 items(albums.entries.toList(), key = { "a_" + it.key.name }) { (album, list) ->
@@ -383,6 +394,7 @@ private fun HomeScreen(state: UiState, vm: AppViewModel, onAskPermission: () -> 
                 TextButton(onClick = { uri.openUri("https://hsbiradar87.github.io/Photo-tidy/support.html") }) { Text("Help") }
             }
         }
+    }
     }
 }
 
@@ -692,6 +704,60 @@ private fun ViewerScreen(p: Photo, state: UiState, vm: AppViewModel) {
             }
             if (p.isCloud) CloudActions(p, p.deleteKey in state.cloudDeleted) { vm.toggleCloudDeleted(p) }
             if (state.features.smartAi && !p.isVideo) SmartDetails(p, state, vm)
+        }
+    }
+}
+
+/** "You've freed 4.2 GB": the running total that makes tidying feel worth it. */
+@Composable
+private fun SpaceSavedCard(state: UiState) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Green)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("You've freed ${bytes(state.stats.freedBytes)}", color = Color.White,
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("${state.stats.freedPhotos} photos cleared with Photo Tidy", color = Color.White,
+                style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** Search by what's in the photo or the words in it, e.g. "dog", "receipt", "passport". */
+@Composable
+private fun SearchBox(vm: AppViewModel) {
+    var q by remember { mutableStateOf("") }
+    OutlinedTextField(
+        value = q,
+        onValueChange = { q = it },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        label = { Text("Search photos") },
+        placeholder = { Text("dog, receipt, passport, beach…") },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { if (q.isNotBlank()) vm.open(Screen.Search(q.trim())) }),
+        trailingIcon = {
+            TextButton(onClick = { if (q.isNotBlank()) vm.open(Screen.Search(q.trim())) }, enabled = q.isNotBlank()) { Text("Search") }
+        },
+    )
+}
+
+@Composable
+private fun SearchScreen(state: UiState, query: String, vm: AppViewModel) {
+    val photos = remember(query, state.result, state.descriptions) { state.search(query) }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(100.dp),
+        contentPadding = PaddingValues(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(
+                if (photos.isEmpty()) "No photos match \u201c$query\u201d. Search looks at what's in each photo and the words in it, found on this phone."
+                else "${photos.size} photos match \u201c$query\u201d",
+                modifier = Modifier.padding(6.dp),
+            )
+        }
+        items(photos, key = { it.id }) { p ->
+            Thumb(p, Modifier.aspectRatio(1f).clickable { vm.open(Screen.Viewer(p)) })
         }
     }
 }
@@ -1091,6 +1157,12 @@ private fun SettingsScreen(state: UiState, vm: AppViewModel, onSignOut: () -> Un
                     "on phones that have it. Runs only on this phone with Google ML Kit; your photos are never uploaded.",
                 f.smartAi,
             ) { v -> set { it.copy(smartAi = v) } }
+        }
+        item {
+            SettingSwitch(
+                "Monthly reminder", "Once a month, a reminder to tidy up, with the space you've freed so far.",
+                f.monthlyReminder,
+            ) { v -> set { it.copy(monthlyReminder = v) } }
         }
         item {
             SettingSwitch("Best shot from bursts", "In look-alike sets, suggest keeping the sharpest photo instead of the biggest.", f.bestShot) { v -> set { it.copy(bestShot = v) } }

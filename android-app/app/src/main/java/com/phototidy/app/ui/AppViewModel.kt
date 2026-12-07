@@ -7,6 +7,8 @@ import android.content.Context
 import android.provider.OpenableColumns
 import com.phototidy.app.ScanService
 import com.phototidy.app.WeeklyScanWorker
+import com.phototidy.app.MonthlyReminderWorker
+import com.phototidy.app.data.SpaceStats
 import com.phototidy.app.data.FeatureStore
 import com.phototidy.app.data.Features
 import com.phototidy.app.data.Library
@@ -47,6 +49,7 @@ sealed interface Screen {
     data object Storage : Screen
     data class Suggestions(val kind: Suggestion) : Screen
     data class Smart(val album: SmartAlbum) : Screen
+    data class Search(val query: String) : Screen
 }
 
 /** Groups of photos the app suggests clearing (each can be switched off in Settings). */
@@ -83,6 +86,8 @@ data class UiState(
     /** Photo descriptions written by Gemini Nano, by photo id. */
     val descriptions: Map<Long, String> = emptyMap(),
     val describing: Long? = null,
+    /** Space freed with Photo Tidy so far. */
+    val stats: SpaceStats = SpaceStats(),
 ) {
     val screen: Screen get() = stack.last()
     val isCloud: Boolean get() = library == Library.GOOGLE_PHOTOS
@@ -101,6 +106,17 @@ data class UiState(
         if (!features.smartAi || r.smart.isEmpty()) return emptyMap()
         val out = r.photos.mapNotNull { p -> r.smart[p.id]?.album?.let { it to p } }.groupBy({ it.first }, { it.second })
         return SmartAlbum.entries.mapNotNull { a -> out[a]?.let { a to it } }.toMap()
+    }
+
+    /** Photos whose labels, text, Gemini Nano description or file name match [query]. */
+    fun search(query: String): List<Photo> {
+        val q = query.trim()
+        val r = result ?: return emptyList()
+        if (q.isEmpty()) return emptyList()
+        return r.photos.filter { p ->
+            r.smart[p.id]?.matches(q) == true || descriptions[p.id]?.contains(q, ignoreCase = true) == true ||
+                p.name.contains(q, ignoreCase = true)
+        }
     }
 
     /** Suggested photos to clear, by kind; only kinds switched on in Settings. */
@@ -157,6 +173,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 library = lib,
                 takeoutFiles = TakeoutState.files(app).map { u -> u to displayName(u) },
                 cloudDeleted = TakeoutState.deleted(app),
+                stats = SpaceStats.load(app),
                 takeoutLeft = TakeoutState.left(app),
             )
         }
@@ -225,6 +242,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(features = new) }
         if (new.weeklyScan != old.weeklyScan) WeeklyScanWorker.schedule(ctx, new.weeklyScan)
         if (new.smartAi && !old.smartAi) checkNano()
+        if (new.monthlyReminder != old.monthlyReminder) MonthlyReminderWorker.schedule(ctx, new.monthlyReminder)
     }
 
     // ---------- Gemini Nano (on-phone) ----------
@@ -311,9 +329,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleCloudDeleted(p: Photo) {
         val url = p.deleteKey ?: return
-        val s = _state.value.cloudDeleted.let { if (url in it) it - url else it + url }
+        val nowDeleted = url !in _state.value.cloudDeleted
+        val s = _state.value.cloudDeleted.let { if (nowDeleted) it + url else it - url }
         TakeoutState.setDeleted(ctx, s)
-        _state.update { it.copy(cloudDeleted = s) }
+        val stats = SpaceStats.add(ctx, if (nowDeleted) p.size else -p.size, if (nowDeleted) 1 else -1)
+        _state.update { it.copy(cloudDeleted = s, stats = stats) }
     }
 
     private fun displayName(u: Uri): String = try {
@@ -328,8 +348,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Move to the phone's trash. Android asks "Allow Photo Tidy to move N items to trash?". */
     fun trash(photos: List<Photo>) {
         var count = 0
+        val sizes = photos.associate { it.uri to it.size }
         startBatches(photos.map { it.uri }) { chunk ->
-            SystemRequest(MediaActions.trashRequest(resolver, chunk)) { count += chunk.size }
+            SystemRequest(MediaActions.trashRequest(resolver, chunk)) {
+                count += chunk.size
+                val stats = SpaceStats.add(ctx, chunk.sumOf { sizes[it] ?: 0L }, chunk.size)
+                _state.update { it.copy(stats = stats) }
+            }
         }
         afterBatches = {
             scanAfter(

@@ -119,6 +119,8 @@ public code.
       "Describe this photo" gives a sentence. Other phones show "Gemini Nano isn't available".
 - [ ] **Google Photos**: tap **Pick from Google Photos**, pick 20 to 50 photos including some copies, tap **Done**,
       come back to Photo Tidy. Duplicates among them appear.
+- [ ] Search: type "dog", "receipt" or a word from a screenshot in **Search photos**. Matching photos appear.
+- [ ] After deleting duplicates, the green "You've freed …" card shows the total.
 - [ ] Settings: every switch turns its feature off and on.
 - [ ] Press back twice on the home screen to exit.
 

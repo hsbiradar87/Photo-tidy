@@ -35,8 +35,15 @@ enum class SmartAlbum(val label: String, val folderName: String, val labels: Set
     val relativePath: String get() = "Pictures/Albums/$folderName/"
 }
 
-/** What ML Kit saw in one photo: its top labels and how many words of text it could read. */
-data class SmartInfo(val labels: List<String>, val words: Int) {
+/**
+ * What ML Kit saw in one photo: its top labels, how many words of text it could read, and the start of
+ * that text (for search). Everything stays on the phone.
+ */
+data class SmartInfo(val labels: List<String>, val words: Int, val text: String = "") {
+    /** True when [query] matches a label or the photo's text, e.g. "dog", "receipt", "passport". */
+    fun matches(query: String): Boolean =
+        labels.any { it.contains(query, ignoreCase = true) } || text.contains(query, ignoreCase = true)
+
     val album: SmartAlbum?
         get() {
             if (words >= DOC_WORDS) return SmartAlbum.DOCUMENTS
@@ -44,7 +51,7 @@ data class SmartInfo(val labels: List<String>, val words: Int) {
             return null
         }
 
-    companion object { const val DOC_WORDS = 25 }
+    companion object { const val DOC_WORDS = 25; const val MAX_TEXT = 400 }
 }
 
 object SmartAi {
@@ -78,8 +85,8 @@ object SmartAi {
                     val labels = runCatching { Tasks.await(labeler.process(img)) }.getOrNull().orEmpty()
                         .sortedByDescending { it.confidence }.take(5).map { it.text }
                     val photoLike = labels.any { l -> SmartAlbum.entries.any { l in it.labels } }
-                    val words = if (photoLike) 0 else runCatching { countWords(Tasks.await(reader.process(img)).text) }.getOrDefault(0)
-                    SmartInfo(labels, words).also { out[p.id] = it; cache.put(p, it) }
+                    val text = if (photoLike) "" else runCatching { Tasks.await(reader.process(img)).text }.getOrDefault("")
+                    SmartInfo(labels, countWords(text), text.replace(Regex("\\s+"), " ").trim().take(SmartInfo.MAX_TEXT)).also { out[p.id] = it; cache.put(p, it) }
                 } finally {
                     bmp.recycle()
                 }
@@ -197,7 +204,8 @@ class SmartCache(private val file: File) {
                     val size = inp.readLong()
                     val mod = inp.readLong()
                     val labels = List(inp.readInt()) { inp.readUTF() }
-                    map[id] = Entry(size, mod, SmartInfo(labels, inp.readInt()))
+                    val words = inp.readInt()
+                    map[id] = Entry(size, mod, SmartInfo(labels, words, inp.readUTF()))
                 }
             }
         } catch (e: Exception) {
@@ -214,6 +222,7 @@ class SmartCache(private val file: File) {
                 out.writeLong(id); out.writeLong(e.size); out.writeLong(e.modified)
                 out.writeInt(e.info.labels.size); e.info.labels.forEach { out.writeUTF(it) }
                 out.writeInt(e.info.words)
+                out.writeUTF(e.info.text)
             }
         }
         tmp.renameTo(file)
@@ -223,5 +232,5 @@ class SmartCache(private val file: File) {
     fun put(p: Photo, info: SmartInfo) { map[p.id] = Entry(p.size, p.dateModified, info) }
     fun retainOnly(ids: Set<Long>) { map.keys.retainAll(ids) }
 
-    private companion object { const val VERSION = 1 }
+    private companion object { const val VERSION = 2 }
 }

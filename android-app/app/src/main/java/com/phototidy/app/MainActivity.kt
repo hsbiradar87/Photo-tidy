@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
         // Thumbnails for videos too.
         Coil.setImageLoader(ImageLoader.Builder(this).components { add(VideoFrameDecoder.Factory()) }.build())
         WeeklyScanWorker.schedule(this, FeatureStore.load(this).weeklyScan)
+        MonthlyReminderWorker.schedule(this, FeatureStore.load(this).monthlyReminder)
         // Lets the background scan show its progress and "done" notifications (Android 13+).
         if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

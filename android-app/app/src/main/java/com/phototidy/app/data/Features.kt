@@ -16,6 +16,8 @@ data class Features(
     val strictness: Strictness = Strictness.NORMAL,
     /** On-phone AI (Google ML Kit, and Gemini Nano where the phone has it). Nothing is uploaded. */
     val smartAi: Boolean = true,
+    /** Once a month: "Time for a tidy-up", with the space freed so far. */
+    val monthlyReminder: Boolean = true,
 )
 
 object FeatureStore {
@@ -35,6 +37,7 @@ object FeatureStore {
             videos = p.getBoolean("videos", d.videos),
             storageOverview = p.getBoolean("storageOverview", d.storageOverview),
             smartAi = p.getBoolean("smartAi", d.smartAi),
+            monthlyReminder = p.getBoolean("monthlyReminder", d.monthlyReminder),
             strictness = runCatching { Strictness.valueOf(p.getString("strictness", d.strictness.name)!!) }.getOrDefault(d.strictness),
         )
     }
@@ -52,6 +55,7 @@ object FeatureStore {
             .putBoolean("storageOverview", f.storageOverview)
             .putString("strictness", f.strictness.name)
             .putBoolean("smartAi", f.smartAi)
+            .putBoolean("monthlyReminder", f.monthlyReminder)
             .apply()
     }
 }
