@@ -151,7 +151,8 @@ Google requires the very first version of an app to be uploaded by hand. After t
 **5b. Create the app in Play Console**
 
 1. Click **Create app**.
-2. App name `Photo Tidy`, default language English, type **App**, **Free**.
+2. App name `Photo Tidy`, package name `com.phototidy.app` (click **Check availability**; it can't be changed later),
+   default language English, type **App**, **Free**.
 3. Tick the declarations and click **Create app**.
 
 **5c. Make your upload key** (about 3 minutes)
