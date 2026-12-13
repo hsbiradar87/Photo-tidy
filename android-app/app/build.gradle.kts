@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.phototidy.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.phototidy.app"
         minSdk = 30          // Android 11+: needed for the system "move to trash" and "allow edit" dialogs
-        targetSdk = 35
+        targetSdk = 36
         // Play Store needs a bigger number for every upload; the publish workflow sets VERSION_CODE.
         // Minutes since 2024-01-01 (same as the Play workflow), so test builds, stable releases and Play uploads always go up together.
         versionCode = (System.getenv("VERSION_CODE")?.toIntOrNull()
