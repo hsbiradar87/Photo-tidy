@@ -233,7 +233,8 @@ Play won't publish to everyone until these are done. Most text is already writte
    Use only photos you're happy for the public to see.
 5. Category: **Photography**. Contact email: your Gmail. Website: `https://hsbiradar87.github.io/Photo-tidy/`.
 
-**7b. App content forms** (Play Console, **Policy and programs**, **App content**)
+**7b. App content forms** (Play Console, open Photo Tidy, then in the left menu **Monitor and improve**, **Policy and programs**, **App content**.
+Easier: on the app's **Dashboard**, open **Set up your app** and click each task. Or type `app content` in the search box at the top of Play Console.)
 
 | Form | What to answer |
 | --- | --- |
