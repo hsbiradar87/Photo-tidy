@@ -1,0 +1,76 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1080px;height:1920px;font-family:Roboto,"Noto Sans",Arial,sans-serif;background:linear-gradient(160deg,#1b5e20,#2e7d32 45%,#43a047);overflow:hidden;color:#1c1c1c}
+.cap{height:380px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;color:#fff;padding:0 70px}
+.cap h1{font-size:76px;font-weight:800;line-height:1.08;letter-spacing:-1px}
+.cap p{font-size:38px;margin-top:22px;opacity:.92}
+.phone{position:absolute;left:90px;top:400px;width:900px;height:1600px;background:#111;border-radius:70px;padding:22px;box-shadow:0 30px 80px rgba(0,0,0,.4)}
+.scr{width:100%;height:100%;background:#FAFAFA;border-radius:52px;overflow:hidden;position:relative}
+.sb{height:64px;display:flex;justify-content:space-between;align-items:center;padding:0 44px;font-size:26px;color:#333}
+.top{height:110px;display:flex;align-items:center;padding:0 36px;font-size:40px;font-weight:600;gap:24px}
+.c{padding:0 30px}
+.card{background:#fff;border-radius:28px;padding:28px 30px;margin-bottom:22px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.t{font-size:32px;font-weight:700;margin-bottom:10px}.s{font-size:26px;color:#555;line-height:1.45}
+.g{color:#2E7D32;font-weight:600}
+.seg{display:flex;border:2px solid #888;border-radius:50px;overflow:hidden;margin-bottom:22px}
+.seg div{flex:1;text-align:center;padding:18px 0;font-size:26px;color:#444;border-right:2px solid #888}.seg div:last-child{border:none}
+.seg .on{background:#C8E6C9;color:#1B5E20;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center}
+.ph{border-radius:14px;position:relative;overflow:hidden}
+.btn{display:inline-block;background:#2E7D32;color:#fff;border-radius:40px;padding:20px 34px;font-size:26px;font-weight:600}
+.btn.red{background:#C62828}.btn.o{background:#fff;color:#2E7D32;border:2px solid #79747E}
+.tag{position:absolute;left:0;bottom:0;background:rgba(0,0,0,.6);color:#fff;font-size:20px;padding:4px 10px}
+.chk{position:absolute;right:12px;top:12px;width:52px;height:52px;border-radius:50%;background:#2E7D32;color:#fff;font-size:34px;display:flex;align-items:center;justify-content:center}
+.badge{display:inline-block;padding:6px 16px;border-radius:20px;color:#fff;font-size:22px;font-weight:700}
+</style></head><body><div id="app"></div><script>
+const P=[ "linear-gradient(180deg,#87CEEB 0 55%,#f4d58d 55% 70%,#3f8fc4 70%)",
+ "radial-gradient(circle at 50% 40%,#f2c5a0 0 18%,transparent 19%),linear-gradient(180deg,#6d4c41,#a1887f)",
+ "radial-gradient(circle at 35% 45%,#d7a86e 0 20%,transparent 21%),linear-gradient(135deg,#8bc34a,#33691e)",
+ "linear-gradient(180deg,#ffb74d 0 40%,#e65100 40% 45%,#5d4037 45%)",
+ "radial-gradient(circle at 60% 60%,#fff 0 12%,transparent 13%),linear-gradient(160deg,#283593,#7986cb)",
+ "repeating-linear-gradient(180deg,#fff 0 22px,#e0e0e0 22px 26px)",
+ "linear-gradient(180deg,#ece5dd 0 100%)",
+ "radial-gradient(circle at 50% 50%,#ef5350 0 25%,transparent 26%),linear-gradient(135deg,#fff8e1,#ffe082)"];
+const ph=(i,h,extra='')=>`<div class="ph" style="height:${h}px;background:${P[i%P.length]}">${extra}</div>`;
+const chat=h=>`<div class="ph" style="height:${h}px;background:#ece5dd;padding:14px">
+ <div style="background:#fff;border-radius:10px;height:26px;width:70%;margin:8px 0"></div><div style="background:#dcf8c6;border-radius:10px;height:26px;width:60%;margin:8px 0 8px auto"></div>
+ <div style="background:#fff;border-radius:10px;height:26px;width:50%;margin:8px 0"></div><div style="background:#dcf8c6;border-radius:10px;height:26px;width:75%;margin:8px 0 8px auto"></div></div>`;
+const shell=(title,body,back)=>`<div class="phone"><div class="scr"><div class="sb"><b>9:41</b><span>▾ ▮ 84%</span></div>
+<div class="top">${back?'←':''}<span>${title}</span></div><div class="c">${body}</div></div></div>`;
+const S={
+home:{h:"Free up space in one tap",p:"Finds exact copies and look-alikes across your photos",b:shell("Photo Tidy",`
+<div class="seg"><div class="on">✓ Google Photos</div><div>Phone</div><div>Clouds</div><div>All</div></div>
+<div class="card" style="background:linear-gradient(135deg,#2E7D32,#66BB6A);color:#fff"><div class="t" style="font-size:40px">You've freed 3.8 GB</div><div style="font-size:26px">1,246 photos cleared with Photo Tidy</div></div>
+<div class="s" style="margin:6px 4px 18px;font-size:28px;color:#222">8,412 photos checked in Google Photos</div>
+<div class="card" style="background:#FFF3E0"><div class="t">Duplicates</div><div class="s">214 sets (131 exact copies, 83 look-alikes)<br>389 extra photos, about 1.6 GB could be freed</div><div class="g" style="font-size:28px;margin-top:10px">Tap to review →</div></div>
+<div class="t" style="margin:8px 4px 14px;font-weight:500">Suggestions to clear</div>
+${[["Blurry and dark shots","96 photos · 402 MB"],["Old screenshots","311 photos · 288 MB"],["WhatsApp forwards and memes","540 photos · 610 MB"]].map(r=>`<div class="card row"><div><div style="font-size:28px">${r[0]}</div><div class="s">${r[1]}</div></div><span class="g" style="font-size:34px">→</span></div>`).join('')}
+`)},
+compare:{h:"Keep the best, clear the rest",p:"Side-by-side preview. Nothing is deleted without your OK",b:shell("Duplicates",`
+<div class="row" style="margin-bottom:20px"><span class="badge" style="background:#EF6C00">Look-alikes</span><span class="s">3 photos · free 7.4 MB</span></div>
+<div class="s" style="margin-bottom:18px">Tap ✓ to choose which to keep. Tap a photo to see it full size.</div>
+<div style="display:flex;gap:18px">
+${[0,1,2].map(i=>`<div class="card" style="flex:1;padding:14px;background:${i==0?'#E8F5E9':'#F5F5F5'}">${ph(0,400,i==0?'<div class="chk">✓</div>':'')}
+<div style="font-size:24px;font-weight:600;margin-top:12px">${i==0?'Keep':'Extra'}</div><div class="s" style="font-size:21px">${["4032×3024 · 3.9 MB","4032×3024 · 3.7 MB","1600×1200 · 0.4 MB"][i]}</div><div class="s" style="font-size:21px">${["Camera","Camera","WhatsApp"][i]}</div></div>`).join('')}
+</div>
+<div style="display:flex;gap:18px;margin:10px 0 40px"><span class="btn o">Move others to "To delete"</span><span class="btn red">Delete others</span></div>
+<div class="row" style="margin-bottom:20px"><span class="badge" style="background:#C62828">Exact copies</span><span class="s">2 photos · free 2.1 MB</span></div>
+<div style="display:flex;gap:18px">${[0,1].map(i=>`<div class="card" style="flex:1;padding:14px;background:${i==0?'#E8F5E9':'#F5F5F5'}">${ph(2,300,i==0?'<div class="chk">✓</div>':'')}<div class="s" style="font-size:22px;margin-top:10px">${i==0?'Camera':'Downloads'} · 2.1 MB</div></div>`).join('')}</div>
+`,true)},
+source:{h:"Sorted by where they came from",p:"Camera, WhatsApp, Screenshots, Downloads and more",b:shell("Photo Tidy",`
+<div class="t" style="margin:6px 4px 18px;font-weight:500">By source</div>
+${[["📷","Camera","4,105 photos · 18.2 GB",0],["💬","WhatsApp","2,268 photos · 1.4 GB",6],["📱","Screenshots","1,032 photos · 540 MB",5],["⬇️","Downloads","412 photos · 380 MB",3],["✈️","Telegram","198 photos · 150 MB",4],["📸","Instagram","143 photos · 96 MB",7],["🗑️","To delete","254 photos · 1.1 GB",1]].map(r=>`<div class="card row" style="${r[1]=='To delete'?'background:#FFEBEE':''}"><div style="display:flex;gap:24px;align-items:center"><div class="ph" style="width:96px;height:96px;background:${P[r[3]]}"></div><div><div style="font-size:30px">${r[0]} ${r[1]}</div><div class="s">${r[2]}</div></div></div><span class="g" style="font-size:34px">→</span></div>`).join('')}
+`)},
+smart:{h:"Smart search, private by design",p:"Free AI runs on your phone. Photos never leave it",b:shell("Search",`
+<div style="border:2px solid #2E7D32;border-radius:16px;padding:24px 26px;font-size:30px;margin-bottom:22px" class="row"><span>receipt</span><span class="g">Search</span></div>
+<div class="card" style="background:#E8F5E9"><div class="t" style="font-size:28px">✨ Smart features on: AI runs on this phone</div><div class="s">Labels and text in photos are read on your device.</div></div>
+<div class="s" style="margin:4px 4px 16px;font-size:28px;color:#222">18 photos match "receipt"</div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">
+${Array.from({length:9},(_,i)=>`<div class="ph" style="height:250px;background:#fff;border:1px solid #ddd;padding:22px">${Array.from({length:7},(_,k)=>`<div style="height:12px;background:#bbb;margin:12px 0;width:${[80,60,90,40,70,85,50][(k+i)%7]}%"></div>`).join('')}<div class="tag">${["Groceries","Fuel","Pharmacy"][i%3]}</div></div>`).join('')}
+</div>
+<div class="t" style="margin:30px 4px 16px;font-weight:500">Smart albums</div>
+<div style="display:flex;gap:14px">${[["People",1],["Pets",2],["Food",7],["Nature",0]].map(a=>`<div style="flex:1">${ph(a[1],150)}<div style="font-size:24px;margin-top:8px">${a[0]}</div></div>`).join('')}</div>
+`,true)}};
+const k=location.hash.slice(1)||'home';const s=S[k];
+document.getElementById('app').innerHTML=`<div class="cap"><h1>${s.h}</h1><p>${s.p}</p></div>${s.b}`;
+</script></body></html>

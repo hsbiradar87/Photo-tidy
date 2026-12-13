@@ -228,8 +228,9 @@ Play won't publish to everyone until these are done. Most text is already writte
 1. Short and full description: copy them from [STORE_LISTING.md](STORE_LISTING.md).
 2. App icon (512 × 512): [play-assets/icon-512.png](play-assets/icon-512.png).
 3. Feature graphic (1024 × 500): [play-assets/feature-graphic.png](play-assets/feature-graphic.png).
-4. Phone screenshots: at least 2, ideally 4 to 6. On your phone, take screenshots of Home with results, a
-   duplicate comparison, smart albums, and Settings. Use photos you're happy for the public to see.
+4. Phone screenshots: upload the 4 ready-made ones in [play-assets/screenshots](play-assets/screenshots/)
+   (1080 × 1920, 9:16, so they also qualify for promotion). Later you can swap in real screenshots from your phone.
+   Use only photos you're happy for the public to see.
 5. Category: **Photography**. Contact email: your Gmail. Website: `https://hsbiradar87.github.io/Photo-tidy/`.
 
 **7b. App content forms** (Play Console, **Policy and programs**, **App content**)
