@@ -239,8 +239,8 @@ Easier: on the app's **Dashboard**, open **Set up your app** and click each task
 | Form | What to answer |
 | --- | --- |
 | Privacy policy | `https://hsbiradar87.github.io/Photo-tidy/privacy.html` |
-| Ads | No ads |
-| App access | All features available without special access. If asked, say sign-in uses any Google account. |
+| Ads | **No** for now: this version has no ad code. Switch to **Yes** when rewarded ads ("watch one ad, get 5 minutes of pro") are added, and update Data safety for AdMob's advertising ID then. |
+| App access | **All or some functionality is restricted**, then **Add instructions**: name `Google sign-in`; username and password empty (or a spare Gmail made only for reviewers, never your own); other information: "The app uses Sign in with Google. Tap 'Sign in with Google' and use any Google account. No special account or code is needed. After sign-in, choose 'This phone' to scan photos on the device." Save. |
 | Content rating | Fill in the questionnaire: utility app, no violence, no user-generated content shared. Result is usually "Everyone". |
 | Target audience | 18 and over. This keeps the app out of the Families rules. |
 | Data safety | Data collected: **App info and performance, Diagnostics**, from Google ML Kit. Encrypted in transit, not shared, not used for ads. Also declare **Personal info, Name and Email address**, used for sign-in and kept on the phone. Photos: not collected, because they never leave the phone. |
@@ -275,8 +275,9 @@ picker, Google Cloud asks for app verification:
 Google re-signs the Play Store version with its own key, so sign-in needs one more Android client. Without it,
 sign-in works in the GitHub test app but fails in the Play version.
 
-1. Play Console, open Photo Tidy, **Test and release**, **Setup** (App integrity), **App signing**.
-2. Under **App signing key certificate**, copy the **SHA-1 certificate fingerprint**.
+1. Play Console, open Photo Tidy, then in the left menu **Protected with Play**, **Play Store distribution**, **Go to Play app signing & Protected with Play**, **Play Store protection**, **Manage Play app signing**.
+   Easier: type `app signing` in the search box at the top of Play Console.
+2. Scroll to the **App signing key** section and copy the **SHA-1** fingerprint.
 3. In Google Cloud (Photo Tidy project), **Clients**, **Create client**, type **Android**.
 4. Name `Photo Tidy Play`, package `com.phototidy.app`, paste the SHA-1, click **Create**.
 5. Nothing else changes. The web Client ID secret from step 2 stays the same.
