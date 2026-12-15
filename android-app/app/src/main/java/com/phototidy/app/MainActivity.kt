@@ -25,9 +25,9 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.lifecycleScope
-import coil.Coil
-import coil.ImageLoader
-import coil.decode.VideoFrameDecoder
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.video.VideoFrameDecoder
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
         // Thumbnails for videos too.
-        Coil.setImageLoader(ImageLoader.Builder(this).components { add(VideoFrameDecoder.Factory()) }.build())
+        SingletonImageLoader.setSafe { ImageLoader.Builder(it).components { add(VideoFrameDecoder.Factory()) }.build() }
         WeeklyScanWorker.schedule(this, FeatureStore.load(this).weeklyScan)
         MonthlyReminderWorker.schedule(this, FeatureStore.load(this).monthlyReminder)
         // Lets the background scan show its progress and "done" notifications (Android 13+).
