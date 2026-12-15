@@ -1,0 +1,35 @@
+name: R8 check (temporary)
+on:
+  push:
+    branches: [r8-ci-check]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, r8-ci-check]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build release APK and bundle (unsigned)
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease bundleRelease
+      - name: Sizes
+        run: |
+          ls -l app/build/outputs/apk/release/ app/build/outputs/bundle/release/
+          for f in app/build/outputs/apk/release/*.apk; do unzip -l "$f" | grep -E 'classes[0-9]*\.dex|resources\.arsc' ; done
+          echo "### ${{ matrix.ref }}" >> "$GITHUB_STEP_SUMMARY"
+          ls -l app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab | awk '{print "- " $9 ": " $5 " bytes"}' >> "$GITHUB_STEP_SUMMARY"
