@@ -363,12 +363,17 @@ private fun HomeScreen(
                             val done = state.groups.sumOf { g -> g.photos.drop(1).count { it.deleteKey in state.cloudDeleted } }
                             Text("${state.groups.size} sets, $extras extra photos, about ${bytes(bytesFree)} to free")
                             Text("$done of $extras extras ticked as deleted in Google Photos")
-                            Text("Tap to review →", color = Green)
+                            Spacer(Modifier.height(8.dp))
+                            Button(onClick = { vm.open(Screen.Duplicates) }) { Text("Review duplicates") }
                         } else {
                             val exact = state.groups.count { it.kind == DuplicateKind.EXACT }
                             Text("${state.groups.size} sets ($exact exact copies, ${state.groups.size - exact} look-alikes)")
                             Text("$extras extra photos, about ${bytes(bytesFree)} could be freed")
-                            Text("Tap to review →", color = Green)
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = { vm.open(Screen.Duplicates) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Danger),
+                            ) { Text("Review and delete") }
                         }
                     }
                 }
@@ -485,6 +490,7 @@ private fun DuplicatesScreen(state: UiState, vm: AppViewModel, ask: (Confirm) ->
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(state.groups, key = { it.id }) { g -> GroupRow(g, state.cloudDeleted) { vm.open(Screen.Group(g.id)) } }
         }
+        if (extras.isNotEmpty() && state.isCloud) GooglePhotosBar(vm)
         if (extras.isNotEmpty() && !state.isCloud) ActionBar("${extras.size} extra photos · ${bytes(extras.sumOf { it.size })}") {
                     if (state.canMove) OutlinedButton(onClick = {
                         ask(Confirm(
@@ -625,6 +631,7 @@ private fun GroupScreen(state: UiState, groupId: Long, vm: AppViewModel, ask: (C
             }
         }
     }
+    if (state.isCloud) GooglePhotosBar(vm)
     if (!state.isCloud) ActionBar("Keeping ${keep.size} · ${others.size} to remove") {
                     if (state.canMove) OutlinedButton(enabled = others.isNotEmpty(), onClick = {
                         ask(Confirm(
@@ -1505,6 +1512,25 @@ private fun PickerPanel(state: UiState, vm: AppViewModel, onPickPhotos: () -> Un
 }
 
 /** Bar pinned to the bottom of the screen, so the actions stay in reach while scrolling. */
+/**
+ * Google Photos can't be changed by apps, so instead of a missing Delete button
+ * this bar says why and offers the two ways forward.
+ */
+@Composable
+private fun GooglePhotosBar(vm: AppViewModel) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    ActionBar("No Delete button here: Google doesn't let any app delete from Google Photos. Delete the extras in Google Photos, or switch to This phone to delete directly.") {
+        OutlinedButton(onClick = {
+            val launch = ctx.packageManager.getLaunchIntentForPackage("com.google.android.apps.photos")
+                ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://photos.google.com"))
+            runCatching { ctx.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }) { Text("Open Google Photos") }
+        Button(onClick = {
+            vm.setLibrary(com.phototidy.app.data.Library.DEVICE)
+        }) { Text("Switch to This phone") }
+    }
+}
+
 @Composable
 private fun ActionBar(summary: String, buttons: @Composable () -> Unit) {
     Surface(shadowElevation = 8.dp, color = Color.White, modifier = Modifier.fillMaxWidth()) {
