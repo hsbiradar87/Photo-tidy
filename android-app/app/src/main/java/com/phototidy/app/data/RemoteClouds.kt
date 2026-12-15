@@ -25,7 +25,9 @@ enum class RemoteCloud(val label: String) {
     ONEDRIVE("OneDrive");
 
     val clientId: String get() = if (this == DROPBOX) BuildConfig.DROPBOX_APP_KEY else BuildConfig.ONEDRIVE_CLIENT_ID
-    val available: Boolean get() = clientId.isNotBlank()
+    // OneDrive also needs the signing key's hash for its redirect; without it, sign-in can't come back to the app.
+    val available: Boolean
+        get() = clientId.isNotBlank() && (this == DROPBOX || BuildConfig.ONEDRIVE_SIGNATURE_HASH.isNotBlank())
 
     val redirectUri: String
         get() = if (this == DROPBOX) "com.phototidy.app://dropbox"

@@ -18,4 +18,3 @@ duplicates_report/
 # OS
 .DS_Store
 Thumbs.db
-!android-app/app/debug.keystore
