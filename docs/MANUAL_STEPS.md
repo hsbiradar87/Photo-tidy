@@ -67,7 +67,8 @@ Google has been renaming these menus. If a name below doesn't match, the older n
    - Application type: **Android**
    - Name: `Photo Tidy test`
    - Package name: `com.phototidy.app`
-   - SHA-1 certificate fingerprint: `7A:ED:9F:D0:D9:51:96:E5:75:25:76:3F:5A:41:67:02:66:6E:E0:89`
+   - SHA-1 certificate fingerprint: the one in `READ-ME.txt` from the GitHub APK key (see
+     [GITHUB_APK_KEY.md](GITHUB_APK_KEY.md); make that key first)
    - Click **Create**.
 3. Second client, the web client the app uses to ask for your account:
    - Application type: **Web application**
@@ -301,8 +302,8 @@ picker). The direct connection reads the whole cloud and can delete there.
 **OneDrive (Microsoft)** (10 minutes, free)
 1. Open https://portal.azure.com, sign in with your Microsoft account, search **App registrations**, **New registration**.
 2. Name `Photo Tidy`; account types **Accounts in any organizational directory and personal Microsoft accounts**; **Register**.
-3. **Authentication > Add a platform > Android**: package `com.phototidy.app`, signature hash
-   `eu2f0NlRluV1JXY/WkFnAmZu4Ik=` (the test builds' key). **Configure**.
+3. **Authentication > Add a platform > Android**: package `com.phototidy.app`, signature hash from
+   `ONEDRIVE_APK_SIGNATURE_HASH` (the GitHub APK key, see [GITHUB_APK_KEY.md](GITHUB_APK_KEY.md)). **Configure**.
 4. **API permissions > Add a permission > Microsoft Graph > Delegated**: `Files.ReadWrite`, `User.Read`, `offline_access`.
 5. Copy the **Application (client) ID** from Overview. On GitHub add the secret `ONEDRIVE_CLIENT_ID` with it.
 6. For the Play Store version: after step 8 above, add a second Android platform with the Play signing key's hash
