@@ -21,20 +21,16 @@ android {
         // Other clouds (optional): Dropbox "App key" and Microsoft "Application (client) ID", as GitHub secrets.
         buildConfigField("String", "DROPBOX_APP_KEY", "\"${System.getenv("DROPBOX_APP_KEY") ?: ""}\"")
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${System.getenv("ONEDRIVE_CLIENT_ID") ?: ""}\"")
-        // Microsoft redirect: base64 SHA-1 of the signing key. Default = the test (debug) key; Play builds set their own.
-        buildConfigField("String", "ONEDRIVE_SIGNATURE_HASH", "\"${System.getenv("ONEDRIVE_SIGNATURE_HASH")?.takeIf { it.isNotBlank() } ?: "eu2f0NlRluV1JXY/WkFnAmZu4Ik="}\"")
+        // Microsoft redirect: base64 SHA-1 of the signing key. Each workflow sets the hash for the key it signs with
+        // (ONEDRIVE_APK_SIGNATURE_HASH for GitHub APKs, ONEDRIVE_PLAY_SIGNATURE_HASH for Play).
+        buildConfigField("String", "ONEDRIVE_SIGNATURE_HASH", "\"${System.getenv("ONEDRIVE_SIGNATURE_HASH") ?: ""}\"")
         versionName = System.getenv("VERSION_NAME") ?: ("1.0.0-test." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0"))
     }
 
     signingConfigs {
-        // Fixed debug key kept in the repo so every automatic build can be installed over the previous one.
-        // Only for personal testing; a Play Store release needs its own private key.
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
+        // Debug builds use Android Studio's own per-computer debug key (~/.android/debug.keystore).
+        // No key is kept in this repository, and debug builds are never published.
+
         // Play Store upload key. Only present on GitHub when the UPLOAD_KEYSTORE_* secrets are set
         // (see docs/PLAY_STORE.md). Never stored in the repository.
         val uploadStore = System.getenv("UPLOAD_KEYSTORE_FILE")
@@ -46,12 +42,25 @@ android {
                 keyPassword = System.getenv("UPLOAD_KEY_PASSWORD")
             }
         }
+        // Key for the APKs published on GitHub Releases. Only present on GitHub when the APK_KEYSTORE_*
+        // secrets are set (see docs/GITHUB_APK_KEY.md). Never stored in the repository.
+        val apkStore = System.getenv("APK_KEYSTORE_FILE")
+        if (apkStore != null) {
+            create("githubApk") {
+                storeFile = file(apkStore)
+                storePassword = System.getenv("APK_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("APK_KEY_ALIAS")
+                keyPassword = System.getenv("APK_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release")
+            // GitHub APK builds set APK_KEYSTORE_FILE, Play builds set UPLOAD_KEYSTORE_FILE.
+            // With neither, the release build is unsigned (fine for CI checks, can't be installed).
+            signingConfig = signingConfigs.findByName("githubApk") ?: signingConfigs.findByName("release")
         }
     }
     compileOptions {

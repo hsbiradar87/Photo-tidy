@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_APK_KEY: ${{ secrets.APK_KEYSTORE_BASE64 != '' }}
     defaults:
       run:
         working-directory: android-app
@@ -27,22 +29,37 @@ jobs:
 
       - name: Build APK
         env:
+          APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
+          ONEDRIVE_SIGNATURE_HASH: ${{ secrets.ONEDRIVE_APK_SIGNATURE_HASH }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug bundleRelease   # bundleRelease also runs the Play Store checks
+          if [ "$HAS_APK_KEY" = "true" ]; then
+            echo "$APK_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/github-apk-key.p12"
+            export APK_KEYSTORE_FILE="$RUNNER_TEMP/github-apk-key.p12"
+          else
+            echo "::warning::No GitHub APK signing key yet (APK_KEYSTORE_* secrets). The app is built and checked, but no test build is published. See docs/GITHUB_APK_KEY.md."
+          fi
+          ./gradlew --no-daemon assembleRelease bundleRelease   # bundleRelease also runs the Play Store checks
+          rm -f "$RUNNER_TEMP/github-apk-key.p12"
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "PhotoTidy-0.1.${{ github.run_number }}.apk"
+        if: env.HAS_APK_KEY == 'true'
+        run: cp app/build/outputs/apk/release/app-release.apk "PhotoTidy-0.1.${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
+        if: env.HAS_APK_KEY == 'true'
         with:
           name: PhotoTidy-apk
           path: android-app/PhotoTidy-*.apk
 
       - name: Publish as a test build (download it on your phone)
+        if: env.HAS_APK_KEY == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: app-v0.1.${{ github.run_number }}
