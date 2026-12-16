@@ -60,7 +60,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 shrinks, optimizes and obfuscates the code, and drops unused resources, for a smaller download.
+            // The mapping file for readable crash reports goes inside the .aab, so Play picks it up by itself.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // GitHub APK builds set APK_KEYSTORE_FILE, Play builds set UPLOAD_KEYSTORE_FILE.
             // With neither, the release build is unsigned (fine for CI checks, can't be installed).
             signingConfig = signingConfigs.findByName("githubApk") ?: signingConfigs.findByName("release")
