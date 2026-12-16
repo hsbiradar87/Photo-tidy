@@ -16,7 +16,7 @@ Until this is done, test builds show "Continue without signing in (test build)".
 3. **APIs & Services > Library**: search for **Photos Picker API** and press **Enable**.
 4. **APIs & Services > Credentials > Create credentials > OAuth client ID**, type **Android**:
    - Package name: `com.phototidy.app`
-   - SHA-1 (test builds from GitHub Releases): `7A:ED:9F:D0:D9:51:96:E5:75:25:76:3F:5A:41:67:02:66:6E:E0:89`
+   - SHA-1 (test builds from GitHub Releases): the one in `READ-ME.txt` from [GITHUB_APK_KEY.md](GITHUB_APK_KEY.md)
 5. Create a second **Android** client the same way for the Play Store version. Its SHA-1 is in
    Play Console > your app > **Test and release > Setup > App signing** ("App signing key certificate").
 6. Create one more OAuth client ID of type **Web application** (name "Photo Tidy web", no URLs needed).

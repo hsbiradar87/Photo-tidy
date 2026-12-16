@@ -1,0 +1,58 @@
+name: Create GitHub APK signing key (run once)
+
+# Makes the private key that signs the APKs published on GitHub Releases.
+# This is a different key from the Play Store upload key. See docs/GITHUB_APK_KEY.md.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  create-key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Generate the key
+        run: |
+          mkdir out
+          PASS=$(openssl rand -base64 32 | tr -d '/+=' | cut -c1-32)
+          keytool -genkeypair -keystore out/github-apk-key.p12 -storetype PKCS12 \
+            -alias photo-tidy-apk -keyalg RSA -keysize 4096 -validity 10000 \
+            -storepass "$PASS" -keypass "$PASS" \
+            -dname "CN=Photo Tidy GitHub APK, O=Photo Tidy" >/dev/null 2>&1
+          base64 -w0 out/github-apk-key.p12 > out/APK_KEYSTORE_BASE64.txt
+          echo -n "$PASS" > out/APK_KEYSTORE_PASSWORD.txt
+          echo -n "$PASS" > out/APK_KEY_PASSWORD.txt
+          echo -n "photo-tidy-apk" > out/APK_KEY_ALIAS.txt
+          # Fingerprints that Google sign-in and OneDrive need (these are public, not secret).
+          SHA1=$(keytool -list -v -keystore out/github-apk-key.p12 -storepass "$PASS" -alias photo-tidy-apk \
+            | grep -m1 'SHA1:' | sed 's/.*SHA1: *//')
+          keytool -exportcert -keystore out/github-apk-key.p12 -storepass "$PASS" -alias photo-tidy-apk \
+            | openssl sha1 -binary | openssl base64 -A > out/ONEDRIVE_APK_SIGNATURE_HASH.txt
+          HASH=$(cat out/ONEDRIVE_APK_SIGNATURE_HASH.txt)
+          cat > out/READ-ME.txt <<TXT
+          Add these 5 files as GitHub secrets (Settings > Secrets and variables > Actions >
+          New repository secret). The secret NAME is the file name without ".txt"; the VALUE is the
+          file's whole content:
+            APK_KEYSTORE_BASE64, APK_KEYSTORE_PASSWORD, APK_KEY_ALIAS, APK_KEY_PASSWORD,
+            ONEDRIVE_APK_SIGNATURE_HASH
+
+          Then register the new key's fingerprints (public values, safe to paste):
+            Google Cloud > Clients > "Photo Tidy test" (Android) > SHA-1:  $SHA1
+            Azure > App registrations > Photo Tidy > Authentication > Android > signature hash:  $HASH
+
+          Keep this whole folder somewhere private (e.g. a private Google Drive folder) and delete it
+          from your Downloads. If this key is lost, people who installed from GitHub must uninstall
+          and reinstall once to move to a new key.
+          TXT
+          echo "SHA-1 for Google Cloud: $SHA1"
+          echo "Signature hash for OneDrive: $HASH"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: github-apk-key-KEEP-PRIVATE
+          path: out/
+          retention-days: 1

@@ -23,6 +23,7 @@ Nothing in either tool deletes anything without you confirming it.
 https://hsbiradar87.github.io/Photo-tidy/ (privacy policy, terms, support, data deletion). Source in [`site/`](site/), published automatically.
 
 ## Automatic builds
-- Every change to `android-app/` builds an installable APK: see **Releases**.
+- Every change to `android-app/` builds an installable APK: see **Releases**. The APKs are signed with a private
+  key held in GitHub secrets ([setup](docs/GITHUB_APK_KEY.md)).
 - Play Store: after a one-time setup, new versions are uploaded automatically. See [docs/PLAY_STORE.md](docs/PLAY_STORE.md).
 - Google sign-in setup: [docs/GOOGLE_SIGN_IN.md](docs/GOOGLE_SIGN_IN.md). Store listing text and graphics: [docs/STORE_LISTING.md](docs/STORE_LISTING.md).
