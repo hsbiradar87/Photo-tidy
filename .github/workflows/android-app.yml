@@ -61,6 +61,7 @@ jobs:
         with:
           name: PhotoTidy-apk
           path: android-app/PhotoTidy-*.apk
+          retention-days: 1
 
       - name: Publish as a test build (download it on your phone)
         if: env.HAS_APK_KEY == 'true'

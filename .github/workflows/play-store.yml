@@ -80,6 +80,7 @@ jobs:
         with:
           name: PhotoTidy-play-bundle
           path: android-app/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 1
 
       - name: Upload to Play Store
         if: env.HAS_KEY == 'true' && env.HAS_PLAY == 'true'
