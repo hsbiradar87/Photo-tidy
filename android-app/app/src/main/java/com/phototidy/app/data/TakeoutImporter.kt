@@ -244,8 +244,8 @@ class TakeoutImporter(private val context: Context) {
                 val thumb = if (scale < 1f) Bitmap.createScaledBitmap(
                     bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true,
                 ) else bmp
-                val out = File(thumbDir, md5(c.key) + ".jpg")
-                out.outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, 75, it) }
+                val out = File(thumbDir, md5(c.key) + ".webp")
+                out.outputStream().use { thumb.compress(Bitmap.CompressFormat.WEBP_LOSSY, 75, it) }
                 thumbPath = out.path
                 dhash = dHash(thumb)
                 quality = Quality.of(thumb)
