@@ -17,7 +17,7 @@ class PickerClient(private val token: String) {
         val width: Int, val height: Int, val createTime: Long, val isVideo: Boolean,
     )
 
-    class ApiException(val code: Int, message: String) : Exception(message)
+    class ApiException(code: Int, message: String, retryAfterMs: Long? = null) : Retry.HttpError(code, message, retryAfterMs)
 
     fun createSession(): Session = parseSession(call("POST", "$BASE/sessions", "{}"))
 
@@ -58,17 +58,24 @@ class PickerClient(private val token: String) {
     fun thumbnail(item: Item, size: Int): ByteArray =
         download("${item.baseUrl}=w$size-h$size" + if (item.isVideo) "-no" else "")
 
-    private fun download(url: String): ByteArray {
+    private fun download(url: String): ByteArray = Retry.call(SERVICE) { downloadOnce(url) }
+
+    private fun downloadOnce(url: String): ByteArray {
         val c = open("GET", url)
         try {
-            if (c.responseCode !in 200..299) throw ApiException(c.responseCode, "Download failed (${c.responseCode})")
+            if (c.responseCode !in 200..299) throw ApiException(
+                c.responseCode, "Download failed (${c.responseCode})", Retry.parseRetryAfter(c.getHeaderField("Retry-After")),
+            )
             return c.inputStream.use { it.readBytes() }
         } finally {
             c.disconnect()
         }
     }
 
-    private fun call(method: String, url: String, body: String? = null): String {
+    private fun call(method: String, url: String, body: String? = null): String =
+        Retry.call(SERVICE) { callOnce(method, url, body) }
+
+    private fun callOnce(method: String, url: String, body: String?): String {
         val c = open(method, url)
         try {
             if (body != null) {
@@ -81,7 +88,7 @@ class PickerClient(private val token: String) {
             val text = stream?.use { s -> ByteArrayOutputStream().also { s.copyTo(it) }.toString("UTF-8") } ?: ""
             if (code !in 200..299) {
                 val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrDefault("HTTP $code")
-                throw ApiException(code, msg)
+                throw ApiException(code, msg, Retry.parseRetryAfter(c.getHeaderField("Retry-After")))
             }
             return text
         } finally {
@@ -110,6 +117,7 @@ class PickerClient(private val token: String) {
     }
 
     companion object {
+        private const val SERVICE = "Google Photos"
         const val SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
         private const val BASE = "https://photospicker.googleapis.com/v1"
 

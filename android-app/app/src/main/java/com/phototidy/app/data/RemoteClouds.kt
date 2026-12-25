@@ -127,7 +127,10 @@ internal object Http {
         return JSONObject(String(request(url, "POST", body.toByteArray(), mapOf("Content-Type" to "application/x-www-form-urlencoded"))))
     }
 
-    fun request(url: String, method: String, body: ByteArray?, headers: Map<String, String>): ByteArray {
+    fun request(url: String, method: String, body: ByteArray?, headers: Map<String, String>): ByteArray =
+        Retry.call(URL(url).host) { requestOnce(url, method, body, headers) }
+
+    private fun requestOnce(url: String, method: String, body: ByteArray?, headers: Map<String, String>): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -141,7 +144,9 @@ internal object Http {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-            if (code !in 200..299) throw IllegalStateException("HTTP $code: " + String(bytes).take(300))
+            if (code !in 200..299) throw Retry.HttpError(
+                code, "HTTP $code: " + String(bytes).take(300), Retry.parseRetryAfter(c.getHeaderField("Retry-After")),
+            )
             return bytes
         } finally {
             c.disconnect()
@@ -185,7 +190,7 @@ class RemoteImporter(private val ctx: Context, private val cloud: RemoteCloud) {
         }
         // Remove previews of photos that are gone.
         val keep = out.mapNotNull { it.thumb }.toSet()
-        dir.listFiles()?.filter { it.name.endsWith(".jpg") && it.path !in keep }?.forEach { it.delete() }
+        dir.listFiles()?.filter { (it.name.endsWith(".jpg") || it.name.endsWith(".webp")) && it.path !in keep }?.forEach { it.delete() }
         save(out)
         return fresh
     }
@@ -194,8 +199,8 @@ class RemoteImporter(private val ctx: Context, private val cloud: RemoteCloud) {
         val bytes = runCatching { thumbnail(e) }.getOrNull() ?: return e
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return e
         return try {
-            val f = File(dir, TakeoutImporter.idOf(e.key).toULong().toString(16) + ".jpg")
-            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+            val f = File(dir, TakeoutImporter.idOf(e.key).toULong().toString(16) + ".webp")
+            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, it) }
             e.copy(thumb = f.path, dhash = Hashing.dHash(bmp), quality = Quality.of(bmp))
         } finally {
             bmp.recycle()

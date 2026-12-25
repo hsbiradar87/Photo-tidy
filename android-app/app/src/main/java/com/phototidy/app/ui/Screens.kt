@@ -1217,7 +1217,8 @@ private fun MonthPicker(label: String, year: Int, month: Int, maxYear: Int, onCh
 
 @Composable
 private fun Thumb(p: Photo, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
-    Box(modifier) {
+    // Grey placeholder shows while the image loads, so the grid never flashes blank (skeleton).
+    Box(modifier.background(Color(0x1F808080))) {
         if (p.uri != android.net.Uri.EMPTY) AsyncImage(
             model = p.uri, contentDescription = p.name, contentScale = scale, modifier = Modifier.fillMaxSize(),
         ) else Box(Modifier.fillMaxSize().background(Color(0xFF333333)))
