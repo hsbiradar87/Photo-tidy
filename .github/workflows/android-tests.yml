@@ -59,3 +59,4 @@ jobs:
             android-app/app/build/reports/tests/
             android-app/app/build/reports/lint-results-debug.html
           if-no-files-found: ignore
+          retention-days: 1
