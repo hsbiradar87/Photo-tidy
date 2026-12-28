@@ -65,7 +65,7 @@ jobs:
 
       - name: Publish as a test build (download it on your phone)
         if: env.HAS_APK_KEY == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: app-v0.1.${{ github.run_number }}
           name: Photo Tidy test build 0.1.${{ github.run_number }}
