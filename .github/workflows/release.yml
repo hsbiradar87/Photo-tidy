@@ -63,7 +63,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "PhotoTidy-$VERSION_NAME.apk"
 
       - name: Publish the stable release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.VERSION_NAME }}
           name: Photo Tidy ${{ env.VERSION_NAME }}
